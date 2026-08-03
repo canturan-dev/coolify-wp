@@ -1,0 +1,32 @@
+{
+  "summary": "Faz 26 static code review (no live infra available — SFTP/Drive/1GB+ transfer): verified new SFTP timeout+progress wrappers, google-drive.ts streaming upload change, backup-engine.ts execSync->execFileAsync fix, and tsc/build cleanliness. All claims in the review request verified correct against actual node-ssh/ssh2 source code.",
+  "backend_issues": {
+    "critical": [],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": []
+  },
+  "test_report_links": [],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "src/lib/ssh.ts sftpGetWithTimeout/sftpPutWithTimeout: verified against actual node_modules/node-ssh/lib/cjs/index.js source — getFile(localFile, remoteFile, sftp, transferOptions) passes transferOptions directly into ssh2's sftp.fastGet(remotePath, localPath, transferOptions, cb); putFile mirrors via fastPut. ssh2's SFTP.md documents step(total_transferred, chunk, total) — exactly matches the (transferred, _chunk, total) signature used in the new code. Correct implementation.",
+    "Throttling logic `pct >= lastLoggedPct + 20 || pct === 100` correctly produces ~0/20/40/60/80/100% logging without spam, verified by reading the closure state (lastLoggedPct starts at -1, monotonically increases only when threshold crossed).",
+    "grep confirms ZERO remaining raw `ssh.getFile(`/`ssh.putFile(` calls in shared-hosting.ts — all 5 call sites (exportSharedSiteDatabase, exportSharedSiteFiles, importSharedSiteDatabase, importSharedSiteFiles, importIntoSharedStack) correctly use sftpGetWithTimeout(2x)/sftpPutWithTimeout(3x) with EXPORT_TIMEOUT_MS and onProgress->safeLog/log wiring.",
+    "google-drive.ts uploadToDrive(): fs.stat(filePath) called BEFORE createReadStream to get totalBytes; onUploadProgress correctly merged into the SAME options object as {timeout: DRIVE_TRANSFER_TIMEOUT_MS} (single object literal, not a separate call) at the drive.files.create() call site — matches gaxios pattern correctly, still wrapped by withTimeout() 45-min safety net.",
+    "backup-engine.ts: old `const fileBuffer = await fs.readFile(finalArchivePath)` fully removed (grep found zero readFile occurrences); uploadToDrive(finalArchivePath, ...) now passes the path string directly, consistent with the new signature.",
+    "backup-engine.ts 'full' merge step: execSync replaced with execFileAsync(promisify(execFile)) using argument array ['-czf', finalArchivePath, '-C', tempDir, 'db.sql', 'files.tar.gz'] — non-blocking, no shell=true so no shell-quoting concerns for these fixed non-user-controlled paths. Functionally equivalent to prior shell tar command.",
+    "No schema.ts or instrumentation.ts changes present in git diff (confirmed) — consistent with the 'reuses existing backup.logs column' claim.",
+    "yarn tsc --noEmit run independently: exactly the same 4 pre-existing/unrelated errors as documented in PRD.md (Buffer/BodyInit x2 in backup download routes, api/migration/route.ts, api/sites/[id]/users/route.ts) — zero new errors introduced by this fix."
+  ],
+  "updated_files": [],
+  "success_rate": {"backend": "100% (static review, no live-infra execution possible in this sandbox)", "frontend": "N/A - not in scope per review_request"},
+  "test_credentials": "N/A",
+  "seed_data_creation": "None",
+  "retest_needed": false,
+  "main_agent_can_self_test": false,
+  "context_for_next_testing_agent": "This was a pure static code review (no Postgres/SSH/Drive/1GB+ file transfer available in sandbox, per review_request). All 6 verification points in the review request were checked against actual node-ssh/ssh2 library source code (not just assumed) and matched exactly: (1) sftpGetWithTimeout/sftpPutWithTimeout step callback signature verified against ssh2/SFTP.md docs, (2) all 5 shared-hosting.ts call sites confirmed wrapped with zero raw getFile/putFile remaining, (3) google-drive.ts streaming + onUploadProgress merge verified, (4) backup-engine.ts uploadToDrive call site + removed readFile verified clean, (5) execFileAsync argument-array tar replacement verified non-blocking and behaviorally equivalent, (6) tsc --noEmit confirmed zero new errors vs PRD's documented 4 pre-existing ones. No functional/live-infra testing was possible or attempted — real-world verification (large file backup/restore with actual SFTP/Drive) still needs to happen on user's production server per PRD.md P0 items.",
+  "rca of the issue": "N/A - this iteration reviewed a fix for a previously diagnosed issue (Faz 21 missed SFTP transfer layer + execSync blocking event loop), no new bug found in the fix implementation."
+}

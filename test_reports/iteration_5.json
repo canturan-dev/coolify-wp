@@ -1,0 +1,41 @@
+{
+  "summary": "Faz 23 (Yedekleme Ayarları — cron/retention/max-count) static code review completed. No live Postgres/SSH/Drive in sandbox; pure code reading as requested. Reviewed cron.ts, backup-engine.ts, config.ts, api/backup/settings/route.ts, rbac.ts, google-drive.ts, dashboard/backups/page.tsx. All logic checks out correctly, no critical bugs found. Faz 22 importedFromDrive safety rule correctly replicated in enforceBackupRetention(). Independently re-ran `yarn tsc --noEmit` and grepped for dangling pruneOldBackups/backupHour references.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "cron.ts rescheduleBackupCron()", "issue": "If backupEnabled is unset (empty string, first-run before any settings saved), it is treated as enabled (not === 'false'), matching the documented default-on behavior — confirmed intentional, not a bug."},
+      {"endpoint": "api/backup/settings POST", "issue": "backupCron empty string after trim() returns 400 'Geçersiz cron ifadesi: \"\"' if user clears the cron input field entirely (frontend always seeds a default so this is unlikely via UI, but a direct API call with backupCron:'' would get this slightly awkward empty-string-in-error-message). Not a functional bug, just a minor UX message clarity nit."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": []
+  },
+  "test_report_links": [],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "cron.ts: rescheduleBackupCron() correctly stops old backupTask via .stop() before creating new one — no leaked duplicate cron tasks. Verified.",
+    "cron.ts: cron.validate() guards invalid expressions with console.error + early return, no throw. Verified.",
+    "cron.ts: registerCronJobs() guarded by `initialized` flag, awaits rescheduleBackupCron() at startup (via .catch, fire-and-forget but errors logged). The 3 other hardcoded jobs (5min monitor, 03:00 cleanup, Sunday 04:00 WHOIS) are untouched/unchanged. Verified.",
+    "backup-engine.ts enforceBackupRetention(): retentionDays/maxCount parsed via parseInt(...) || 0, safely defaults to 0 (unlimited) on empty/NaN, no crash. Only queries status='completed' rows (and(eq(siteId), eq(status,'completed'))) — running/failed/pending rows are never touched. Verified.",
+    "enforceBackupRetention() correctly checks `!rec.importedFromDrive` before calling deleteFromDrive() — Faz 22 safety rule correctly replicated, NOT regressed in this new code path. Verified — this was the specific regression risk flagged and it's handled correctly.",
+    "Union logic (retentionDays OR maxCount) via Map<id, row> dedup is correct — cutoff-date rows added first, then maxCount overflow rows (rows.slice(maxCount), since rows pre-sorted desc by createdAt) added to same Map, size-based delete only happens once per unique id.",
+    "runBackup(): enforceBackupRetention(siteId) called only in the success path (after status set to 'completed'), inside a .catch() so it can't break the main flow; NOT called in the catch/failure branch. Reasonable design — only prune after confirmed successful completion, avoids pruning while retrying failed uploads. Agreed with this design choice.",
+    "Nightly cron task (cron.ts backupTask) calls runDailyBackups() then enforceBackupRetention() with no siteId (global sweep). Since runBackup() also fires per-site retention right after each backup, the nightly global sweep would find nothing new to delete for sites already swept that same run (idempotent, confirmed no double-delete risk since deletes are DB-row + file removal, not decrementing counters).",
+    "pruneOldBackups fully removed — grep for 'pruneOldBackups' and 'backupHour' across /app/src returned zero matches (both call sites and the dead function itself confirmed gone).",
+    "config.ts: CONFIG_KEYS and ENV_MAP both consistently updated with backupEnabled/backupCron/backupRetentionDays/backupMaxCount, no leftover backupHour anywhere.",
+    "api/backup/settings/route.ts: GET requires 'read' (viewer+), POST requires 'backup.write' (operator+) — matches rbac.ts PERMISSION_MAP exactly, sensible split (viewers can see schedule, can't change it). POST validates cron via cron.validate(), validates retention/maxCount as non-negative numbers (400 on invalid), saves via generic saveConfig() key-value (no schema/migration needed, correct — appSettings is a generic k/v table), then calls rescheduleBackupCron() so changes apply live without restart, then logActivity(). Flow is complete and correct.",
+    "Frontend page.tsx: Settings dialog uses shadcn Dialog consistent with existing patterns, fetches settings only on dialog open (useEffect on settingsOpen) not on every page load — efficient. All specified interactive elements have data-testid: backup-settings-open-btn, backup-settings-dialog, backup-enabled-toggle, cron-preset-* (4 buttons), backup-cron-input, backup-retention-days-input, backup-max-count-input, backup-settings-save-btn. Coverage complete.",
+    "yarn tsc --noEmit independently re-run: only the same 4 pre-existing/unrelated errors remain (backup/[id]/download and backup/drive/[fileId]/download Buffer/BodyInit mismatch, api/migration/route.ts, api/sites/[id]/users/route.ts). No new errors introduced by the Faz 23 diff. Confirmed."
+  ],
+  "updated_files": [],
+  "success_rate": {"backend": "100% (static review, no live endpoint testing possible per instructions)", "frontend": "N/A - static review only per instructions, no browser automation performed"},
+  "test_credentials": "NONE - not applicable, static review only",
+  "seed_data_creation": "none",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "main_agent_can_self_test": true,
+  "context_for_next_testing_agent": "Faz 23 backup scheduling/retention feature reviewed via static code reading only (per problem statement — no live Postgres/SSH/Drive in this sandbox). All specific regression risks called out in the review request were checked and passed: (1) cron task leak/duplicate prevention via .stop(), (2) invalid cron expression graceful handling, (3) Faz 22 importedFromDrive delete-safety rule correctly replicated in new enforceBackupRetention() code path (the main regression risk flagged — confirmed NOT regressed), (4) retention+maxCount union-via-Map dedup logic correct, (5) pruneOldBackups/backupHour fully removed with no dangling references (grep-verified), (6) RBAC permission split (read=viewer, backup.write=operator) consistent with rbac.ts, (7) tsc --noEmit shows no new errors beyond the 4 known pre-existing ones. No bugs found in this phase. When live servers become available, recommend an integration smoke test of: save settings with a custom cron -> verify old backupTask stopped and new one scheduled (check server logs for the reschedule log lines) -> manually trigger a backup on a site with retentionDays=1 set -> confirm older completed backups for that site get pruned and imported (importedFromDrive=true) rows are NOT drive-deleted, only DB-row removed.",
+  "rca of the issue": "N/A - no bugs found in this review pass"
+}

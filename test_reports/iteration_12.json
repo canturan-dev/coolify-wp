@@ -1,0 +1,40 @@
+{
+  "summary": "STATIC CODE REVIEW ONLY (sandbox has no DB/.env intentionally; live wp-test.canturan.dev still runs OLD code, PENDING USER DEPLOYMENT). Verified the production bug fix + 2 bonus fixes via manual code trace, `tsc --noEmit`, and `yarn build`. All three fixes are correctly implemented, zero regressions found.",
+  "backend_issues": {
+    "critical": [],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": []
+  },
+  "code_trace_findings": {
+    "users_route_fix": "CONFIRMED CORRECT: src/app/api/sites/[id]/users/route.ts now imports `runWpCliJsonForSite` from `@/lib/site-wp-cli` (line 9) and calls it as `runWpCliJsonForSite<WpUser[]>(site, [...args])` (line 33) - exact signature match with site-wp-cli.ts's `export async function runWpCliJsonForSite<T>(site: SiteForWpCli, args: string[])`. Usage is byte-identical in pattern to plugins/route.ts line 49. `site` (full DB row) structurally satisfies `SiteForWpCli {domain: string}`. WpUser fields (ID, user_login, display_name, user_email, roles) unchanged and match `--fields=ID,user_login,display_name,user_email,roles` flag. grep confirmed zero remaining references to the old non-existent `runWpCliJson(` anywhere in src/.",
+    "migration_route_fix": "CONFIRMED CORRECT: POST handler now declares `let ctx;` then `ctx = await requireAuth(); requirePermission(ctx, 'migration.run');` inside try/catch with HttpError handling (lines 62-69) - matches GET/DELETE handlers' existing pattern in the same file. `ctx` is properly in scope for the later `logActivity({ ctx, action: 'migration.start', ... })` call (line 139) since it's declared at function top-level, not inside the try block. 'migration.run' confirmed as valid key in PERMISSION_MAP (rbac.ts line 76) mapped to 'operator' role - same key already used by this file's own DELETE handler. The 'test'/'list' actions now also require migration.run (operator+) before reaching the switch - this is a reasonable security tightening (previously ANY authenticated session, even viewer, could test Plesk connections/list sites with no permission check), not a functional regression for legitimate operator/admin users.",
+    "backup_download_uint8array_fix": "CONFIRMED CORRECT in both files: src/app/api/backup/[id]/download/route.ts (line 57) and src/app/api/backup/drive/[fileId]/download/route.ts (line 36) both changed to `new NextResponse(new Uint8Array(buf), {...})`, byte-identical pattern to the already-working src/app/api/sites/[id]/files/route.ts (line 64). Uint8Array wrapping a Buffer (Buffer is a Uint8Array subclass) preserves exact byte values and length. Content-Length header in both files still computed from the ORIGINAL `buf.length` (not the new Uint8Array), confirmed same length either way - no data corruption or header mismatch risk.",
+    "other_dead_code_sweep": "Ran targeted greps across src/app/api for any other undefined-global patterns (routes using logActivity without a corresponding ctx/requireAuth definition) - none found. All routes that call logActivity() also properly define ctx via requireAuth() beforehand.",
+    "previous_session_fixes_regression_check": "Both iteration_11.json fixes confirmed still correctly in place and untouched by this round's changes: (1) delete-site-{id} IconActionButton in sites/page.tsx line 292 IS wrapped in the `<div className=\"pl-1 ml-0.5 border-l border-white/10\">` separator (line 286). (2) 'Teknik Detay' CollapsibleTrigger in sites/[id]/page.tsx line 617 HAS `data-testid=\"cache-tech-detail-trigger\"`. No regressions."
+  },
+  "verification_commands_run": {
+    "tsc_noEmit": "PASS - zero errors (previously 4-6 pre-existing errors across users/route.ts, migration/route.ts, both backup download routes, all now resolved via real fixes, not suppressions).",
+    "yarn_build": "PASS - clean production build, all 15 static + all API/dashboard dynamic (ƒ) routes compiled successfully, including /api/sites/[id]/users, /api/migration, /api/backup/[id]/download, /api/backup/drive/[fileId]/download. Only expected Better-Auth env warnings (no BETTER_AUTH_SECRET/BASE_URL set - expected, sandbox has no .env by design) - not build errors."
+  },
+  "test_report_links": [],
+  "action_items": [
+    "PENDING USER DEPLOYMENT: All fixes verified via static analysis + successful tsc/build only. Live E2E verification (opening Şifre Sıfırla dialog on wp-test.canturan.dev, running an actual Plesk migration, downloading a backup file) can only happen after user pushes to GitHub and Coolify redeploys.",
+    "No other latent 'pre-existing dismissed' bugs found in this sweep - grep for old dead function names and undefined ctx/auth patterns came back clean across src/app/api."
+  ],
+  "critical_code_review_comments": [
+    "No critical/blocking issues found. All 3 fixes (users route, migration route, backup download Buffer->Uint8Array x2) are correct, minimal, and follow established codebase patterns exactly.",
+    "The migration.run permission tightening on 'test'/'list' actions is a sensible side-effect improvement, not a regression - flagging only for main agent's awareness in case any existing viewer-role users relied on being able to test Plesk connections without operator permission (unlikely given migration is an admin-level workflow)."
+  ],
+  "updated_files": [],
+  "success_rate": {"backend": "100% (static review + tsc + build all pass)", "frontend": "N/A - no runtime testing possible, no new frontend changes in this round beyond confirming iteration_11 fixes still in place"},
+  "test_credentials": "Live app credentials in /app/memory/test_credentials.md (info@canturan.dev) NOT usable for verifying these changes since live server still runs old code per task constraints.",
+  "seed_data_creation": "None - no runtime testing performed.",
+  "retest_needed": false,
+  "main_agent_can_self_test": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "This round confirmed 3 real bug fixes (users/route.ts runWpCliJson->runWpCliJsonForSite, migration/route.ts POST auth/ctx, backup download Buffer->Uint8Array x2) via static review + successful `tsc --noEmit` (0 errors) + `yarn build` (clean, all routes compiled). Also re-confirmed the 2 minor fixes from iteration_11.json (delete-site separator div, cache-tech-detail-trigger testid) are still correctly in place with zero regression. No other dead-code/undefined-global bugs found in a targeted sweep. Full live E2E (Reset Password dialog, migration start, backup downloads) remains PENDING USER DEPLOYMENT to wp-test.canturan.dev - next agent should prioritize that once user confirms redeploy."
+}

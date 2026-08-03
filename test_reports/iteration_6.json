@@ -1,0 +1,37 @@
+{
+  "summary": "Faz 24 (missing Restore UI wiring for pre-existing, fully-functional backup restore backend) reviewed via static code reading only, per sandbox constraints (no live Postgres/SSH/Drive). Verified dashboard/backups/page.tsx new restore button, confirm dialog, polling, status badge, and log panel changes correctly and safely wire into the UNCHANGED backend (restore route, restore-engine.ts, schema columns). Independently re-ran `yarn tsc --noEmit`.",
+  "backend_issues": {
+    "critical": [],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "backups/page.tsx restore button", "issues": ["UX nit (not a bug): restore-backup-<id> button is rendered for ALL roles including viewer, even though POST /api/backup/[id]/restore requires backup.write (operator+). Server correctly returns 403 for viewer, and handleRestore's catch block shows a toast.error on failure, so no silent breakage — but hiding the button client-side for viewer role would be a slightly cleaner UX (same treatment already needed for Delete/Create backup buttons in this file, which have the identical pattern of being visible-to-all-but-403-on-backend, so this is consistent with existing app-wide convention rather than a new inconsistency)."]
+    ]
+  },
+  "test_report_links": [],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "restore-backup-<id> button visibility condition (b.status === 'completed' && (b.filePath || b.gdriveFileId)) is textually identical to the existing Download button's condition just above it — consistent, correct (won't show restore for a backup with no retrievable file, e.g. one whose local file was pruned and never uploaded to Drive).",
+    "Disabled condition `restoringId === b.id || b.restoreStatus === 'running'` correctly prevents double-submit locally (restoringId, cleared in finally) AND prevents re-trigger while a previously-started restore is still running server-side after a page refresh (restoreStatus polled from GET /api/backup) — good defense against concurrent restore races on the same backup row, matching the API's own 409 guard (`if (rec.restoreStatus === 'running') return 409`) as a second line of defense.",
+    "handleRestore confirm() message explicitly states destructive/irreversible impact ('DEĞİŞTİRİLECEK... GERİ ALINAMAZ') — consistent in tone/pattern with handleDelete's confirm() message in the same file. Good UX consistency.",
+    "On success: toast.success + setExpandedId(id) (auto-expand log panel) + fetchDataSilent() (immediate refetch to catch the DB row transitioning to restoreStatus='running' without waiting for the first 4s poll tick) — correct sequencing, no race since fetchDataSilent is fire-and-forget after the POST already resolved OK.",
+    "Polling useEffect dependency change (`b.status === 'running' || b.restoreStatus === 'running'`) verified: since restoreStatus is set to 'running' synchronously inside runRestore() (src/lib/restore-engine.ts line ~39) before any await, and GET /api/backup returns it, the very next silent poll (or the immediate fetchDataSilent() from handleRestore) will pick it up and keep the 4s interval alive until restoreStatus flips to completed/failed. Verified no case where interval would stop prematurely while a restore is genuinely running.",
+    "Restore status badge color logic (emerald=completed, red=failed, amber+spinner=running) is intentionally distinct from the main StatusBadge's blue+spinner for 'running' backup — using amber instead of blue avoids visual confusion between 'backup running' and 'restore running' on the same row when both badges could theoretically be visible together. Sensible design choice, not a bug.",
+    "Log panel toggle button visibility (`b.logs || b.restoreLog`) and expanded panel render (`b.logs && (...)`, `b.restoreLog && (...)`) are independent, correctly keyed by fixed JSX position (no .map with array index issues since these are singular conditional blocks, not looped) — no key collision risk. data-testid={`restore-log-${b.id}`} present exactly as required, distinct from any other log testid on the page.",
+    "GET /api/backup/[id]/restore/route.ts (unchanged) requires only 'read' permission (viewer+) so any authenticated user can poll individual restore status directly if needed — not used by current page.tsx (which polls the list endpoint instead) but doesn't introduce any privilege issue since it only returns restoreStatus/restoreLog/restoreCompletedAt, no side effects.",
+    "POST /api/backup/[id]/restore/route.ts (unchanged) correctly validates: record exists (404), status==='completed' (400 otherwise), file actually retrievable via gdriveFileId or filePath (400 otherwise), not already restoreStatus==='running' (409) — all validated server-side independent of client-side button visibility, so RBAC + business-rule enforcement is fully server-side and correct regardless of the UI nit noted above.",
+    "yarn tsc --noEmit re-run independently: exactly the same 4 pre-existing/unrelated errors as documented in PRD (2x Buffer/BodyInit mismatch in backup download routes, api/migration/route.ts undefined auth/headers/ctx, api/sites/[id]/users/route.ts missing runWpCliJson export). Zero new errors from the Faz 24 diff. Confirmed."
+  ],
+  "updated_files": [],
+  "success_rate": {"backend": "100% (static review only, no live endpoint testing possible in this sandbox)", "frontend": "100% (static review only, no browser automation performed per instructions)"},
+  "test_credentials": "NONE - not applicable, static review only",
+  "seed_data_creation": "none",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "main_agent_can_self_test": true,
+  "context_for_next_testing_agent": "Faz 24 restore UI wiring reviewed via static code reading only (sandbox has no live Postgres/SSH/Drive/shared-hosting infra). All 7 specific checks from the review request were verified by direct code inspection: (1) button visibility condition matches Download button exactly, (2) confirm() destructive-warning pattern matches handleDelete, (3) polling useEffect now correctly watches both backup.status and restoreStatus, (4) status badge color logic (emerald/red/amber+spinner) is a deliberate distinct scheme from main StatusBadge, (5) log panel toggle/render logic for dual logs sections has no key collision and correct data-testid, (6) RBAC is server-side correct (POST requires backup.write/operator+, button shown to all roles is a minor UX nit consistent with existing app convention on this same page for Delete/Create, not a new regression or security bug), (7) tsc --noEmit shows zero new errors, same 4 pre-existing ones. No bugs found. When live servers become available, recommend an integration smoke test of: trigger restore on a completed backup -> confirm restoreStatus flips running->completed in DB and UI polls pick it up live -> verify restore-engine.ts actually restores files/DB correctly on a real shared-hosting target (out of scope for this static pass, flagged by main agent as unchanged/pre-existing/previously reviewed logic).",
+  "rca of the issue": "N/A - no bugs found, this was a verification pass of a UI-only fix for a previously-diagnosed missing-frontend-wiring issue. Root cause of the original user complaint (grep-verified zero 'restore' references in any .tsx file despite complete backend support) was correctly diagnosed and correctly fixed by main agent without touching any backend code."
+}

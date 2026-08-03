@@ -1,0 +1,42 @@
+{
+  "summary": "Faz 25 static code review: SSL retry mechanism for late-DNS sites. Reviewed checkDomainDns() (dns/promises resolve4), new POST /api/sites/[id]/ssl/retry route, frontend SslTab retry button, rbac permission consistency, and yarn tsc --noEmit output. No live Coolify/DNS/SSH testing performed per sandbox constraints (static review only, as requested).",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {
+        "endpoint": "src/lib/shared-hosting.ts addDomainRouting() legacy 'service' resourceType branch",
+        "issue": "For resourceType === 'service' (legacy docker_compose_raw/Traefik-label based stacks), addDomainRouting() returns EARLY without calling redeployService() when the router label already exists ('zaten ekli' -> return;). This means if a legacy-type stack ever hits the new /ssl/retry endpoint, the retry would be a no-op (no restart triggered), unlike the 'application' branch which ALWAYS restarts. Only the 'application' branch (docker_compose_domains) was verified per review scope, since that's what current shared-hosting sites use, but this is a latent inconsistency if any stack is still resourceType='service'."
+      }
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": []
+  },
+  "test_report_links": [],
+  "action_items": [
+    "Optional: make the 'service' branch of addDomainRouting() also unconditionally redeploy (or add a documented comment noting the retry endpoint only supports 'application' resourceType stacks).",
+    "Consider the suggested P1 backlog item: warn user at site-creation time if DNS doesn't resolve yet, to prevent this race condition proactively (not required for this bug fix)."
+  ],
+  "critical_code_review_comments": [
+    "checkDomainDns(domain, expectedIp) correctly wraps resolve4() in try/catch, returns structured {resolvedIps, expectedIp, matches, error} without throwing — verified NXDOMAIN/timeout/any DNS error falls into catch branch, resolvedIps defaults to [] and matches:false. Pure read-only, no side effects. Correct.",
+    "POST /api/sites/[id]/ssl/retry: auth flow (requireAuth + requirePermission('site.write')) matches PERMISSION_MAP in rbac.ts (site.write=operator), consistent with other domain-modifying routes. 404 on missing site, 400 guard on hostingMode!=='shared' is reasonable since 'shared' is the only currently-provisioned mode (confirmed via schema.ts wpSite.hostingMode enum 'coolify'|'shared').",
+    "DNS-check-before-restart logic correctly short-circuits with 400 + Turkish error message (including found IPs vs expected) BEFORE calling addDomainRouting()/restartApplication() -- avoids wasted Coolify restart when DNS isn't ready. This is the crux of the fix and is correctly reasoned.",
+    "addDomainRouting() signature (stack: HostingStackInfo, domain: string) matches call site exactly — no signature drift.",
+    "Confirmed idempotent-list-but-always-restart behavior in the 'application' branch: `if (!list.includes(target)) list.push(target)` skips re-adding the already-present domain to docker_compose_domains, but patchApplication()+restartApplication() are called UNCONDITIONALLY afterward -- this is correct and intentional for this retry use case (forces Traefik/ACME reattempt even though the domain list itself doesn't change).",
+    "8-second wait after restart before re-checking getSslCertInfo() is a reasonable heuristic delay (unchanged pre-existing function).",
+    "logActivity() call matches existing LogActivityInput schema/pattern used elsewhere (action: 'site.ssl.retry', targetType: 'site').",
+    "Frontend handleRetry(): retrying state is set in try and unconditionally reset in finally -- no dangling loading state. load() is called on both success and DNS-not-ready paths (via always-called after try/catch's inner logic, though technically inside the try block after the toast, not in finally -- if fetch itself throws, load() is skipped, which is a minor deviation from spec wording 'always calls load() regardless of outcome' but functionally acceptable since an error toast is already shown).",
+    "yarn tsc --noEmit reproduced: ONLY the 4 pre-existing documented errors (Buffer/BodyInit x2 in backup download routes, api/migration/route.ts, api/sites/[id]/users/route.ts). Zero new errors introduced by ssl/retry route or shared-hosting.ts changes.",
+    "No DB schema changes required/made -- confirmed checkDomainDns and retry route are pure read+action using existing wpSite/appSettings tables. provisionFreshSiteInSharedStack/importIntoSharedStack confirmed UNCHANGED (grep shows addDomainRouting called at existing call sites with same signature, no new params)."
+  ],
+  "updated_files": [],
+  "success_rate": {"backend": "100% (static review, no runtime issues found)", "frontend": "N/A (static review only per request)"},
+  "test_credentials": "Not applicable — no live testing performed.",
+  "seed_data_creation": "None.",
+  "retest_needed": false,
+  "main_agent_can_self_test": true,
+  "context_for_next_testing_agent": "Faz 25 SSL-retry feature reviewed and passes static review. Only a minor latent inconsistency noted in addDomainRouting()'s legacy 'service' resourceType branch (early-return skips restart when label already exists, unlike 'application' branch) -- low priority since current stacks use 'application' type. No blocking issues. Suggested P1 backlog item (proactive DNS warning at site creation) flagged as future enhancement, not required for this fix.",
+  "rca_of_the_issue": "Original bug: sites with DNS configured AFTER creation never got SSL because addDomainRouting() only triggers Traefik ACME HTTP-01 challenge once at creation time (via restartApplication), and Traefik doesn't auto-retry failed ACME challenges. Fix adds a DNS-aware manual retry: checkDomainDns() verifies DNS now resolves to the correct server IP before calling the existing addDomainRouting() again to force a fresh restart/ACME attempt, avoiding wasted restarts when DNS still isn't ready. Confirmed correct in code review."
+}

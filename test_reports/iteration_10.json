@@ -1,0 +1,35 @@
+{
+  "summary": "Faz 28 static code review: restore-engine.ts + google-drive.ts changes reviewed. Verified fix for Google Drive stuck-download and blocking execSync in restore path (counterpart to Faz 26 backup-side fix). No live infra tested per sandbox constraints (static review only).",
+  "backend_issues": {
+    "critical": [],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": []
+  },
+  "test_report_links": [],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "downloadFromDriveToFile: correctly streams directly to disk via createWriteStream/pipe instead of buffering entire file in memory - matches uploadToDrive pattern from Faz 26.",
+    "Progress logging uses same %20 throttling pattern as backup-engine.ts uploadToDrive - consistent and avoids log spam.",
+    "Metadata size fetch wrapped in try/catch (best-effort) - download proceeds even if size unavailable, correct fallback behavior.",
+    "restore-engine.ts full-type restore: execSync replaced with execFileAsync(execFile promisified) + array args (no shell) - matches Faz 26 backup-engine.ts pattern exactly.",
+    "rec.filePath local copy simplified from readFile+writeFile buffer copy to fs.copyFile - correct simplification, more efficient OS-level streaming copy.",
+    "Archive size now read via fs.stat instead of buf.length since buffer no longer held in memory - correct adaptation.",
+    "downloadFromDrive (old Buffer-returning fn) correctly left unchanged and still used by /api/backup/[id]/download and /api/backup/drive/[fileId]/download routes for single-user browser-triggered downloads (browser shows its own progress bar) - scope decision is reasonable since these are user-visible, short-lived, and typically smaller/interactive downloads vs the invisible background restore flow.",
+    "Verified via grep: zero remaining execSync( occurrences anywhere in src/ - confirmed independently.",
+    "Verified all SFTP calls (sftpGetWithTimeout in shared-hosting.ts) and Drive metadata/transfer calls (getOrCreateFolder, uploadToDrive, downloadFromDrive, downloadFromDriveToFile, listBackupFolderFiles, deleteFromDrive, testDriveConnection) are wrapped with withTimeout - no unguarded blocking network/exec calls remain in backup/restore/ssh/drive code paths.",
+    "Minor observation (not a bug, noted in code comments already): withTimeout wraps the Promise from drive.files.get({responseType:'stream'}), but this only bounds the time to open the stream/get first byte via gaxios timeout semantics - the actual data-transfer duration during pipe() is NOT bounded by any timeout. A stalled/slow connection mid-transfer could still hang indefinitely with no upper bound once the stream has opened. This is flagged as a known limitation in the code comments (same limitation existed in Faz 26 for uploadToDrive/sftpGetWithTimeout), so it's an accepted tradeoff rather than a newly introduced bug - but worth a future follow-up (e.g. stream idle-timeout via readStream.on('data') resetting a timer) if this exact 'download hangs mid-transfer with no visible progress increase for 45min+' scenario recurs.",
+    "runRestore's outer try/catch will still eventually catch the withTimeout rejection after 45 min and mark status as failed with a HATA log line - so the panel will no longer stay permanently stuck at 'Çalışıyor', at minimum it now self-recovers within 45 min bound at the promise level (excluding the stream-body caveat above)."
+  ],
+  "updated_files": [],
+  "success_rate": {"backend": "100% (static review, no runtime tests executed)", "frontend": "N/A - not in scope"},
+  "test_credentials": "NONE - not required per review_request",
+  "seed_data_creation": "None",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "main_agent_can_self_test": true,
+  "context_for_next_testing_agent": "Faz 28 fix verified via static review: (1) downloadFromDriveToFile in google-drive.ts streams to disk instead of buffering, with %20 progress logging via onProgress callback wired into restore-engine.ts safeLog. (2) restore-engine.ts full-type restore uses execFileAsync instead of execSync for tar extraction, matching Faz 26 backup-engine.ts pattern. (3) grep confirmed zero execSync( in src/, zero unguarded SFTP/Drive calls without withTimeout. (4) yarn tsc --noEmit shows exactly the 4 pre-existing unrelated errors documented in PRD.md (migration/route.ts auth/headers/ctx issues, wp-cli runWpCliJson missing export, Buffer/BodyInit type mismatch in download routes) - no new errors introduced. (5) yarn build --webpack completed successfully with no errors, all routes compiled including /api/backup/[id]/restore. No live Postgres/SSH/Drive testing was possible or attempted per sandbox constraints - this was purely static code review as instructed. One non-blocking observation raised: gaxios stream timeout only bounds time-to-first-byte, not full transfer duration, but this is an accepted/documented limitation consistent with Faz 26's equivalent tradeoff, not a new bug."
+}

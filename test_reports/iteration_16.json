@@ -1,0 +1,46 @@
+{
+  "summary": "STATIC code review only (per request — sandbox has no real Postgres/SSH/Coolify/ClamAV, backend is FATAL in supervisor as expected). Reviewed all new Faz 35 'Güvenlik' (ClamAV Malware Scanner) files line-by-line: clamav.ts, malware-signatures.ts, schema.ts (securityScan table), rbac.ts, config.ts, cron.ts, alerts.ts, notification-settings.tsx, dashboard-nav.tsx, all 3 new API routes, security/page.tsx, and drizzle/0003_fixed_kang.sql. Also cross-checked against reference files (backup-engine.ts, backup/route.ts, site-wp-cli.ts, wp-cli.ts). Ran `npx tsc --noEmit` myself — confirmed 0 errors, matching the claim.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "src/lib/clamav.ts scanSiteDatabase()", "issue": "Placeholder/value count verified CORRECT (this was flagged as highest risk by main agent) — for both 'posts' (2 columns) and 'options' (1 column), both COUNT and UPDATE queries: number of %s placeholders in the SQL string always exactly matches number of $p values passed to $wpdb->prepare(), because every value passed is the SAME PHP variable ($p) repeated N times (not distinct values), so even though the value-array construction is written in a slightly convoluted way (two separate .map() spreads concatenated), it cannot produce a mismatch. No SQL injection risk — pattern is always bound via %s, never string-concatenated into the SQL text."},
+      {"endpoint": "src/lib/clamav.ts scanSiteDatabase()", "issue": "Performance/design: runWpCliForSite() opens+disposes a brand-new SSH connection for every single call (see site-wp-cli.ts:36-45). scanSiteDatabase does 1 probe + up to 16 signatures × 2 tables (count) + up to 16×2 (clean, only if count>0) = up to 65 SEPARATE SSH connections per site, run sequentially. Functionally fine (well within the 90-min watchdog) but noticeably inefficient vs. reusing a single SSH connection for the whole DB scan (as scanSiteFiles already does for the file-scan phase). Not a blocking bug, but worth optimizing for scan speed on sites with many DB rows or on hosts with slow SSH handshake."},
+      {"endpoint": "src/app/api/security/scan/route.ts (siteId omitted → 'Tümünü Tara')", "issue": "Minor race: runAllSecurityScans() is fire-and-forget (not awaited) and inserts each site's securityScan row itself AFTER an await inside the loop; the HTTP response returns before the first row is guaranteed to exist in DB. Frontend's fetchData() called right after may see an empty/stale scan list and thus 'anyRunning' could stay false, delaying the 4s auto-poll start until the next manual refresh or user navigation. Same class of race already exists in the pre-existing backup POST route (runBackup is also fire-and-forget), so this is consistent with existing code style, not a regression — flagging only as a minor UX nit."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": []
+  },
+  "critical_code_review_comments": [
+    "clamav.ts exit-code handling (0=clean,1=found+moved,>=2=error) is correctly implemented — matches ClamAV's documented exit codes exactly.",
+    "clamscan file-finding regex `/^(.+): (.+) FOUND$/` correctly parses clamscan -o output lines.",
+    "phpStringLiteral() escaping is correct: backslash escaped first, then single-quote — proper PHP single-quoted string literal order (must escape backslash before quote to avoid double-escaping). Verified against all 16 DB_MALWARE_SIGNATURES patterns including ones with quotes/backslashes (preg-replace-e, base64-blob) — all produce valid PHP string literals that reconstruct the original regex exactly.",
+    "The full PHP eval() code string (which itself contains single quotes from phpStringLiteral output) is passed through runWpCliOnContainer's escapedArgs (`'${a.replace(/'/g, \"'\\''\")}'`) which is the standard robust bash single-quote-escape technique — safe regardless of embedded quotes/backticks/$ in the PHP code.",
+    "$wpdb->prepare() is used for BOTH count and clean queries with %s bound placeholders — no raw string concatenation of the regex pattern into SQL, satisfying the SQL-injection requirement.",
+    "wp eval probe failure path (probe.code !== 0 or stdout !== '1') correctly returns empty findings silently without throwing — matches requirement.",
+    "performScan(): watchdog (90 min) wraps run(); on error, appendLog('HATA: ...') + DB status='failed' + errorMessage set — matches backup-engine.ts pattern almost identically (same log-accumulation + slice(-30000) desen).",
+    "runSecurityScan (fire-and-forget, single site, returns scanId immediately) vs runAllSecurityScans (sequential await per site, try/catch per-site so one failure doesn't block the rest) — both correctly implemented as specified.",
+    "rbac.ts PERMISSION_MAP correctly adds 'security.scan':'operator' and 'security.settings.write':'admin'; all 3 new routes use the same requireAuth/requirePermission try/catch pattern as /api/backup.",
+    "cron.ts rescheduleSecurityScanCron() is a faithful mirror of rescheduleBackupCron() (task.stop()+null, cron.validate, DEFAULT fallback '30 3 * * *'), and is called from registerCronJobs().",
+    "alerts.ts 'malwareFound' added consistently in all 3 required places: NotificationConfig.events type, DEFAULT object (both in alerts.ts and duplicated in notification-settings.tsx — values match: true), and EVENT_LABELS array in notification-settings.tsx.",
+    "drizzle/0003_fixed_kang.sql: CREATE TABLE IF NOT EXISTS + DO $$ ... EXCEPTION WHEN duplicate_object idempotent FK pattern matches the described Faz 34 (0002) style; all column names/types line up 1:1 with schema.ts securityScan definition.",
+    "dashboard-nav.tsx: 'Güvenlik' correctly placed in 'Sistem' section between 'Aktivite Kaydı' and 'Ayarlar'; data-testid auto-generated as 'nav-security' via the existing href.replace(...) logic — verified by hand-tracing the replace calls for '/dashboard/security'.",
+    "security/page.tsx: all required data-testids present and correctly parameterized (security-settings-btn, security-scan-all-btn, security-scan-site-btn-{id}, security-scan-row-{id}, security-settings-dialog, security-cron-input, security-enabled-switch, security-autoclean-switch, security-settings-save-btn). JSON.parse(scan.findings) is guarded by a ternary (`scan.findings ? JSON.parse(...) : []`) so null AND empty-string are both handled safely — no crash risk. Polling effect (setInterval 4000ms while anyRunning) mirrors the backups page pattern."
+  ],
+  "test_report_links": [],
+  "action_items": [
+    "(Optional/minor) Consider reusing a single SSH connection across the entire scanSiteDatabase() loop (probe + all count/clean queries) instead of opening a new one per runWpCliForSite() call, to reduce per-site DB-scan latency.",
+    "(Optional/minor) For the 'Tümünü Tara' bulk-scan race noted above, no fix strictly required since it self-corrects on next poll/manual refresh — only relevant if a snappier initial UI update is desired.",
+    "No blocking issues found — this module is ready for real e2e verification on the user's live server (https://wp-test.canturan.dev) as planned; nothing here should be retested in this sandbox since no real DB/SSH/ClamAV is available."
+  ],
+  "updated_files": [],
+  "success_rate": {"backend": "N/A (static review only, no live execution possible in sandbox)", "frontend": "N/A (static review only, per explicit instruction not to run browser automation)"},
+  "test_credentials": "Not used — static review only, no live auth/DB/SSH required per task instructions.",
+  "seed_data_creation": "None",
+  "retest_needed": false,
+  "main_agent_can_self_test": false,
+  "context_for_next_testing_agent": "This was a pure static code review (iteration 16), continuing the established pattern from iterations 11-15 for this sandbox (real Postgres/SSH/Coolify/ClamAV unavailable here). All Faz 35 'Güvenlik' malware scanner files were reviewed line-by-line and found sound: SQL-injection-safe $wpdb->prepare usage, correct placeholder/value counts (the specific risk called out in the task), correct PHP string escaping, correct shell escaping via existing runWpCliOnContainer, correct ClamAV exit-code handling, RBAC/cron/alerts/nav-item wiring all consistent with existing patterns, all required data-testids present. Only 2 minor non-blocking notes raised (SSH connection reuse opportunity, a pre-existing-style fire-and-forget race in bulk scan trigger). No code changes were made by me. Real end-to-end validation must happen on the user's live server as noted by main agent.",
+  "rca_of_the_issue": "N/A — no bugs found requiring RCA; the two items noted are optimization/UX suggestions, not defects."
+}

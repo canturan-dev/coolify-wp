@@ -1,0 +1,57 @@
+{
+  "summary": "Static code review (no live infra available/expected per request) of Faz 22 cross-panel Google Drive backup visibility feature: src/lib/backup-sync.ts (new), src/lib/google-drive.ts (listBackupFolderFiles), src/app/api/backup/route.ts, new src/app/api/backup/drive/[fileId]/download/route.ts, schema.ts/instrumentation.ts DDL, and dashboard/backups/page.tsx UI. Did NOT start supervisor services or hit live endpoints per instructions. Verified via `git diff HEAD~1 --stat` that the 4 documented pre-existing TS errors are in files NOT touched by this session's diff, confirming they are unrelated.",
+  "backend_issues": {
+    "critical": [
+      {
+        "endpoint": "DELETE /api/backup/[id]",
+        "issue": "DELETE route unconditionally calls deleteFromDrive(rec.gdriveFileId) for ANY backup that has a gdriveFileId, including rows with importedFromDrive=true. Since an imported row's gdriveFileId points to a file physically owned/shared by another panel/machine, deleting the row from Panel A's UI (e.g. clicking the trash icon on a 'Başka Panelden' badge row) will PERMANENTLY delete the real Drive file — breaking visibility of that backup for ALL other panels sharing the same Drive account, and destroying the actual backup data (not just a local reference). This directly undermines the stated goal of the feature ('yedek herhangi bir panelde görülebilsin') because one panel can silently destroy backups other panels rely on.",
+        "priority": "CRITICAL"
+      }
+    ],
+    "minor": [
+      {
+        "endpoint": "src/lib/db/schema.ts backup.sizeBytes",
+        "issue": "sizeBytes is a pg `integer` (max ~2.1GB), but full-site tar.gz backups can realistically exceed this. syncRemoteDriveBackups() also writes Drive-reported file sizes into this same column, so large imported backups could fail insert or silently overflow/truncate. Pre-existing column, not introduced by this phase, but the new import path increases exposure since Drive files created on other (possibly larger) sites will now also be inserted through it."
+      },
+      {
+        "endpoint": "syncRemoteDriveBackups()",
+        "issue": "When Drive isn't configured, the function returns early WITHOUT updating lastSyncAt, so the 60s throttle never engages in that state — every poll re-runs isDriveConfigured() (2 cheap appSettings SELECTs). Negligible (no Drive API call), but worth noting as a small inefficiency."
+      }
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [
+      {
+        "flow": "Delete a backup row that has importedFromDrive === true",
+        "issue": "UI has no distinction preventing/warning delete of an imported ('Başka Panelden') row — same delete button/handler as any local backup, which per backend issue above will delete the shared Drive file for all panels. Recommend either disabling delete for importedFromDrive rows, or making the delete only remove the local DB reference (not call deleteFromDrive) when importedFromDrive is true.",
+        "affected_selectors": ["[data-testid^='delete-backup-']"]
+      }
+    ],
+    "design_issues": []
+  },
+  "test_report_links": [],
+  "action_items": [
+    "HIGH PRIORITY: Fix DELETE /api/backup/[id] so importedFromDrive=true rows do not call deleteFromDrive() (only delete the local row, or require an explicit 'delete from Drive too' confirmation) — otherwise one panel can destroy another panel's backups.",
+    "Consider capping/validating sizeBytes or widening the column to bigint given full backups can exceed 2GB.",
+    "USER-FACING (relay clearly, not a code bug): cross-panel visibility ONLY works if ALL panels use the EXACT SAME Google Drive credentials (same service account JSON or same connected OAuth account) under Ayarlar > Google Drive on every machine — confirmed correct/necessary architectural prerequisite, no code workaround possible."
+  ],
+  "critical_code_review_comments": [
+    "safeDomainOf() in backup-sync.ts (`domain.replace(/[^a-z0-9]/gi, '_')`) is byte-for-byte identical to backup-engine.ts runBackup()'s inline safeDomain transform — matching logic verified correct.",
+    "listBackupFolderFiles() correctly scopes query to `'<folderId>' in parents and trashed=false` (proper folder scoping), a genuine improvement over the pre-existing unscoped `name contains` query in pruneOldBackups().",
+    "FILENAME_RE and timestamp format (`toISOString().replace(/[:.]/g,'-').slice(0,19)`) verified to produce exactly the 19-char `YYYY-MM-DDTHH-mm-ss` pattern the regex expects — parsing will correctly match backup-engine-generated filenames.",
+    "Dedup-by-gdriveFileId-before-insert with no unique DB constraint: acceptable minor residual race risk as scoped by the request (throttle limits concurrent full-syncs; worst case is a rare duplicate row, not data corruption).",
+    "GET /api/backup wraps syncRemoteDriveBackups() in try/catch so Drive errors won't break the backups list endpoint — confirmed correct.",
+    "New static route segment `drive` co-existing with dynamic `[id]` under /api/backup/ is fine per Next.js route resolution (static segments take priority over dynamic); no build/type conflict expected and none reported.",
+    "Existing download/[id] and restore/[id] routes already branch on `rec.filePath || rec.gdriveFileId`, so imported (matched) rows work unmodified for download and restore — confirmed by reading those route files.",
+    "Pre-existing TS errors (api/backup/[id]/download Buffer/BodyInit, api/migration/route.ts, api/sites/[id]/users/route.ts runWpCliJson) confirmed via `git diff HEAD~1 --stat` to be in files NOT part of this session's changeset (only route.ts, page.tsx, instrumentation.ts, schema.ts, google-drive.ts, auth.ts were modified) — genuinely pre-existing/unrelated.",
+    "Frontend: badge, unmatched section read-only design (no delete/restore for unmatched remote files) is correct/intentional since there's no local site row to act on; UI code follows existing styling/data-testid conventions in the file."
+  ],
+  "updated_files": [],
+  "success_rate": {"backend": "N/A (static review only, no live endpoints per request)", "frontend": "N/A (static review only, per request)"},
+  "seed_data_creation": "None — no live DB available in this sandbox, as expected/documented by the request.",
+  "retest_needed": true,
+  "main_agent_can_self_test": false,
+  "context_for_next_testing_agent": "This was a pure static/logical review — no supervisor services running, no Postgres/Drive/SSH available (intentional per user's own live-server testing workflow). Only one functional concern found: DELETE /api/backup/[id] will call deleteFromDrive() for importedFromDrive rows too, which physically deletes the shared file other panels depend on — this should be fixed before considering Faz 22 complete. Everything else (regex/timestamp matching, throttle logic, route co-existence, DDL pattern, RBAC on new download route, UI badge/section) checked out correctly against the stated design.",
+  "rca of the issue": "DELETE /api/backup/[id]/route.ts (pre-existing route, not modified this session) was written before cross-panel imports existed, so it assumes any gdriveFileId on a backup row belongs exclusively to the panel deleting it. Faz 22 introduced rows where gdriveFileId references a file actually owned by a remote panel, but the delete route was never updated to check the new importedFromDrive flag before calling deleteFromDrive(). Fix: in DELETE handler, skip (or explicitly confirm) the deleteFromDrive() call when rec.importedFromDrive is true."
+}

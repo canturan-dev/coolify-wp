@@ -1,0 +1,62 @@
+{
+  "summary": "Static code review + build verification for Plesk migration bug fix (shared MySQL container resolution) and Phase 16 features (RBAC, activity log, notifications, metrics, bulk-updates, SSL). Live services not testable in this preview (Next.js supervisor FATAL by design — /app is single Next.js app root, not /app/backend + /app/frontend). Ran `yarn tsc --noEmit` (clean) and `yarn build` (success, 47s). All targeted files verified.",
+  "backend_issues": {
+    "critical": [],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": []
+  },
+  "verification_results": {
+    "bug_fix_shared_mysql_container": {
+      "status": "VERIFIED",
+      "details": [
+        "src/lib/ssh.ts:340-367 — resolveSharedMysqlContainer(ssh, serviceUuid) implemented with correct 3-step logic: (1) reads registered container from config (DB first, env fallback) via sharedMysqlContainerAsync; (2) verifies RUNNING via `docker inspect -f '{{.State.Running}}'`; (3) if not running AND serviceUuid provided, calls findContainer(ssh, serviceUuid, 'mysql') and persists new name via saveConfig({mysqlContainer: fresh}).",
+        "src/lib/ssh.ts:551-560 — importDatabaseToContainer shared branch now calls `resolveSharedMysqlContainer(ssh, serviceUuid)` (replaced old sync `sharedMysqlContainer()`). Comment explicitly notes `docker exec {container}` requires container name not compose service name.",
+        "src/lib/ssh.ts:539 — useShared logic no longer env-only: `!!sharedDbName && (!!cfgForShared.mysqlContainer || !!process.env.SHARED_MYSQL_CONTAINER)`. Config-stored mysqlContainer is honored.",
+        "src/lib/ssh.ts:407 — setupSharedMysqlDatabase also uses resolveSharedMysqlContainer(ssh, serviceUuid). Regression preserved.",
+        "src/lib/ssh.ts:747 — updateWordPressUrls shared branch uses resolveSharedMysqlContainer(ssh, serviceUuid). Regression preserved.",
+        "src/lib/ssh.ts:373-386 — getSharedMysqlNetwork(coolifyServerIp, serviceUuid?) is async and calls resolveSharedMysqlContainer(ssh, serviceUuid). Sync helper eliminated from this path.",
+        "src/lib/shared-hosting.ts:757-758 — importIntoSharedStack correctly forwards stack.serviceUuid to both setupSharedMysqlDatabase and importDatabaseToContainer, enabling fresh lookup after Coolify redeploy suffix changes.",
+        "The old sync `sharedMysqlContainer()` still exists (line 309) but is documented as legacy and no longer used on the docker-exec code paths."
+      ]
+    },
+    "phase16_features": {
+      "status": "VERIFIED",
+      "details": [
+        "src/lib/rbac.ts: requireAuth (401), requireRole (403), requirePermission (permission map: read=viewer, site.write/backup.write/monitor.write/service.restart/migration.run=operator, user.write/settings.write/role.write/notification.write=admin), roleAtLeast — all present and correct.",
+        "src/lib/activity.ts: logActivity + getRecentActivity exported.",
+        "src/lib/alerts.ts: sendAlert, getNotificationConfig, saveNotificationConfig exported.",
+        "src/lib/ssl-cert.ts: getSslCertInfo exported (Node.js tls).",
+        "src/lib/server-metrics.ts: getServerMetrics exported.",
+        "src/instrumentation.ts:64-70 — idempotent ALTER for user.role and auto-set first user to admin. Lines 73-88 — activity_log CREATE IF NOT EXISTS + index. All wrapped in try/catch.",
+        "All 6 new routes present in build output: /api/activity, /api/notifications, /api/metrics, /api/bulk-updates, /api/me, /api/sites/[id]/ssl.",
+        "Auth guarding verified on all new endpoints: GETs use requireAuth(); write PUT/POST use requirePermission with proper action (notification.write, site.write). Error handler catches HttpError and returns correct 401/403 status. sites/services/users routes also integrated with RBAC.",
+        "New pages compiled: /dashboard/activity, /dashboard/bulk-updates."
+      ]
+    },
+    "static_checks": {
+      "yarn_tsc_noemit": "PASS (exit 0, 7.99s, zero errors)",
+      "yarn_build": "PASS (exit 0, 47.65s, 15 static pages, all 38 API routes + 12 dashboard pages compiled). Warnings (non-blocking): BETTER_AUTH_SECRET and Base URL not set — expected in preview env, no impact on build correctness."
+    }
+  },
+  "test_report_links": [],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "src/lib/ssh.ts is 1087 lines — approaching size threshold; consider splitting shared-mysql helpers into a dedicated module (e.g. src/lib/shared-mysql.ts) in a future refactor. Not blocking.",
+    "The legacy sync `sharedMysqlContainer()` (line 309) is still exported/present; safe today (only used as fallback in `sharedMysqlContainerAsync`), but a future cleanup could remove it to prevent accidental reintroduction on docker-exec paths.",
+    "resolveSharedMysqlContainer swallows saveConfig() errors with `.catch(() => {})` — silent persistence failure. Non-critical (function still returns fresh name), but could log a warning to aid debugging if config writes fail repeatedly.",
+    "importDatabaseToContainer uses `docker exec -i ... sh -c '...'` with single-quoted inner shell — correct; container env vars ($CLIENT_USER etc.) are expanded inside container. No shell-injection risk since safeDbUser/safeDbName pass sanitizeDbId and password is single-quote-escaped.",
+    "Consider adding a unit test for resolveSharedMysqlContainer (mocking NodeSSH.execCommand) to lock in the 3-step logic against regressions — bug came from a missed code path last time."
+  ],
+  "updated_files": [],
+  "success_rate": {"backend": "100% (static + build)", "frontend": "N/A — skipped per request"},
+  "test_credentials": "N/A — preview services down by design; live testing to be done by user on wp-test.canturan.dev",
+  "seed_data_creation": "None",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Preview env: Next.js single-app at /app root. Supervisor expects /app/backend & /app/frontend, so services are FATAL — this is EXPECTED, not a bug. Do NOT try to fix supervisor config. Use `yarn tsc --noEmit` + `yarn build` (from /app) for verification. Live E2E happens on user's Coolify deploy (wp-test.canturan.dev). The Plesk migration bug fix (resolveSharedMysqlContainer) is verified statically; user must confirm end-to-end on their live env. Key regression to watch: `importDatabaseToContainer(coolifyServerIp, serviceUuid, ..., sharedDbName)` must always receive serviceUuid — check any new caller adds it.",
+  "rca_of_the_issue": "ROOT CAUSE (bug): src/lib/ssh.ts:importDatabaseToContainer shared branch previously called the sync helper `sharedMysqlContainer()` which only read `process.env.SHARED_MYSQL_CONTAINER`. In the user's Coolify deployment, SHARED_MYSQL_CONTAINER was either empty (config stored in DB) or literally 'mysql' (compose service name). `docker exec mysql ...` failed with 'No such container: mysql' because Coolify redeploys create container names like `mysql-<uuid>-<random>`, not the compose service name. `setupSharedMysqlDatabase` already had live-lookup logic but `importDatabaseToContainer` didn't call it. REPRODUCTION: 1) Deploy docker-compose.allinone.yml to Coolify (dynamic container names). 2) Migrate Plesk site — 'Veritabanı Kopyalama' step. 3) Import fails with `docker exec mysql ...: No such container`. MITIGATION (applied): Extracted the resolution logic into `resolveSharedMysqlContainer(ssh, serviceUuid)` (3-step: config → docker inspect Running → findContainer + saveConfig). Called from both setupSharedMysqlDatabase and importDatabaseToContainer (and updateWordPressUrls, getSharedMysqlNetwork). useShared no longer env-only — also honors DB config's mysqlContainer. VERIFICATION: Static code review + successful build. Live confirmation on user's deploy pending."
+}

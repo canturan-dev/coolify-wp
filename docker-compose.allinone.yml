@@ -1,0 +1,145 @@
+# CoolWP All-in-One Stack
+# ───────────────────────
+# Bu dosyayı Coolify'da "Project > New Resource > Docker Compose" olarak
+# import edin. Tek seferde şunları kurar:
+#   - app          → CoolWP Panel (bu repo)
+#   - db           → Panelin kendi PostgreSQL veritabanı
+#   - mysql        → WordPress siteleri için PAYLAŞIMLI MySQL
+#   - redis        → WordPress object cache için PAYLAŞIMLI Redis
+#   - phpmyadmin   → mysql için web tabanlı yönetim arayüzü
+#   - openlitespeed→ TÜM WordPress sitelerinin çalıştığı tek container
+#
+# KURULUM ADIMLARI:
+#   1. Bu dosyayı Coolify'da "Docker Compose" kaynağı olarak yapıştırın.
+#   2. Coolify "Environment Variables" sekmesinden aşağıdaki değerleri girin
+#      (her biri için bir ${...} placeholder var, hepsini doldurun).
+#   3. Deploy edin.
+#   4. Coolify UI'dan "app" servisine bir domain atayın (örn. panel.alaniniz.com)
+#      ve "phpmyadmin" servisine bir domain atayın (örn. pma.alaniniz.com).
+#      "openlitespeed" servisine HİÇBİR domain atamayın — WordPress site
+#      domain'leri panel arayüzünden otomatik eklenir.
+#   5. panel.alaniniz.com adresine gidip ilk admin hesabını oluşturun (/setup).
+#   6. Panelde Ayarlar > Coolify sekmesine COOLIFY_API_URL/TOKEN ve SSH
+#      bilgilerini girin (bu sunucunun kendisi — Coolify kendi sunucunuzu
+#      yönetiyor, panel de aynı sunucuyu SSH ile yönetecek).
+#   7. Ayarlar > Paylaşımlı Hosting sayfasından bu compose'un Coolify servis
+#      UUID'sini girip "Bağlan" deyin (Coolify UI'da bu kaynağın URL'sindeki
+#      UUID'yi kopyalayabilirsiniz).
+#
+# KAYNAK LİMİTLERİ (sunucu: 8 çekirdek / 16GB — kullanıcı talebiyle %40 tavan):
+# Kullanıcı bunu doğrudan Coolify UI'daki TEK "Resource Limits" ekranından
+# (kaynağın geneli için) kendisi giriyor — bu dosyada limit tanımlanmıyor.
+#   Number of CPUs        → 3.2
+#   Maximum Memory Limit  → 6400 (MB)
+#   (diğer alanlar varsayılan: CPU sets to use boş, CPU Weight 1024,
+#    Soft Memory Limit 0, Swappiness 60, Maximum Swap Limit 0)
+# Hesap: 8 çekirdek*0.40=3.2 (tam %40), 16384MB*0.40=6553MB → 6400MB seçildi
+# (tavanın hafif altında, güvenli pay).
+
+services:
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    environment:
+      - DATABASE_URL=postgres://coolwp:${POSTGRES_PASSWORD}@db:5432/coolwp
+      - BETTER_AUTH_SECRET=${BETTER_AUTH_SECRET}
+      - BETTER_AUTH_URL=${PANEL_URL}
+      - COOLIFY_API_URL=${COOLIFY_API_URL}
+      - COOLIFY_API_TOKEN=${COOLIFY_API_TOKEN}
+      - COOLIFY_SERVER_SSH_HOST=${COOLIFY_SERVER_SSH_HOST}
+      - COOLIFY_SERVER_SSH_PORT=${COOLIFY_SERVER_SSH_PORT}
+      - COOLIFY_SERVER_SSH_USER=${COOLIFY_SERVER_SSH_USER}
+      - COOLIFY_SERVER_SSH_PASSWORD=${COOLIFY_SERVER_SSH_PASSWORD}
+      - SHARED_MYSQL_CONTAINER=mysql
+      - SHARED_MYSQL_ROOT_PASSWORD=${MYSQL_ROOT_PASSWORD}
+      - SHARED_MYSQL_USER=${MYSQL_USER}
+      - SHARED_MYSQL_PASSWORD=${MYSQL_PASSWORD}
+      - SHARED_REDIS_HOST=redis
+      - SHARED_REDIS_PORT=6379
+      - SHARED_REDIS_PASSWORD=${REDIS_PASSWORD}
+    volumes:
+      - coolwp-backups:/app/data/backups
+    depends_on:
+      db:
+        condition: service_healthy
+      mysql:
+        condition: service_started
+      redis:
+        condition: service_started
+    restart: unless-stopped
+
+  db:
+    image: postgres:16-alpine
+    environment:
+      - POSTGRES_USER=coolwp
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
+      - POSTGRES_DB=coolwp
+    volumes:
+      - coolwp-pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U coolwp -d coolwp"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    restart: unless-stopped
+
+  mysql:
+    image: mysql:8
+    environment:
+      - MYSQL_ROOT_PASSWORD=${MYSQL_ROOT_PASSWORD}
+      - MYSQL_USER=${MYSQL_USER}
+      - MYSQL_PASSWORD=${MYSQL_PASSWORD}
+    volumes:
+      - coolwp-mysqldata:/var/lib/mysql
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--requirepass", "${REDIS_PASSWORD}"]
+    volumes:
+      - coolwp-redisdata:/data
+    restart: unless-stopped
+
+  phpmyadmin:
+    image: phpmyadmin:latest
+    environment:
+      - PMA_HOST=mysql
+      - PMA_ABSOLUTE_URI=${PMA_URL}
+      - UPLOAD_LIMIT=128M
+    depends_on:
+      - mysql
+    restart: unless-stopped
+
+  # Tüm WordPress siteleri burada çalışır (Paylaşımlı Hosting Container).
+  # Domain başına vhost, panel tarafından httpd_config.conf'taki "vhTemplate
+  # docker" bloğuna native config satırları eklenerek oluşturulur (domain.sh
+  # değil — resmi imajda o script yok).
+  openlitespeed:
+    image: litespeedtech/openlitespeed:1.8.3-lsphp83
+    depends_on:
+      - mysql
+      - redis
+    volumes:
+      - coolwp-ols-vhosts:/var/www/vhosts
+      - coolwp-ols-conf:/usr/local/lsws/conf
+    expose:
+      - "80"
+    # ÖNEMLİ: Buraya elle "labels:" (traefik.*) EKLEMEYİN. Coolify, bir
+    # compose servisinin ZATEN manuel label'ı varsa o servis için domain'e
+    # göre otomatik Traefik router etiketi ÜRETMİYOR (sadece "app" gibi hiç
+    # label'ı olmayan servislere otomatik ekliyor) — bu yüzden panel'in
+    # Ayarlar > Paylaşımlı Hosting'den atadığı site domain'leri, burada
+    # statik `labels:` varken Traefik'e hiç yansımıyordu (404 page not found).
+    # Domain routing tamamen Coolify'ın `docker_compose_domains` alanı +
+    # `expose` üzerinden port tespiti ile otomatik yönetiliyor.
+    restart: unless-stopped
+
+volumes:
+  coolwp-pgdata:
+  coolwp-mysqldata:
+  coolwp-redisdata:
+  coolwp-ols-vhosts:
+  coolwp-ols-conf:
+  coolwp-backups:

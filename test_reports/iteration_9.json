@@ -1,0 +1,30 @@
+{
+  "summary": "Faz 27 static code review (no live app/infra in this sandbox — DB/SSH/screenshot not possible): verified (A) repair-db route.ts DB-config bug fix, and (B) site detail page sidebar IA restructuring. Both changes verified correct against actual source files (ssh.ts, tabs.tsx, @base-ui/react node_modules source).",
+  "backend_issues": {
+    "critical": [],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": []
+  },
+  "test_report_links": [],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "(A) repair-db/route.ts: bug fix confirmed CORRECT. Line 38-41 now does `const cfg = await getConfig(); if (!cfg.mysqlContainer && !process.env.SHARED_MYSQL_CONTAINER)` — exact OR-fallback match to ssh.ts line 321 `cfg.mysqlContainer || process.env.SHARED_MYSQL_CONTAINER`. Confirms the reasoning in the review request: the ORIGINAL bug (env-var-only check) was real and would have 100% blocked the repair button for any install configured purely via the Settings UI (the documented/supported flow). `coolifyServerIp` at line 54 now does `cfg.sshHost || process.env.COOLIFY_SERVER_SSH_HOST || 'localhost'`, and ssh.ts line 216 confirms `connectCoolifyServerSSH` internally ALSO does `cfg.sshHost || host` as a second correction layer — so the fix is consistent and the outer gate was indeed the actual blocker previously.",
+    "(B) page.tsx sidebar restructuring: tag balance verified via grep — Tabs(1/1), TabsList(1/1), TabsTrigger(9/9), TabsContent(9/9). No orphaned/mismatched tags. All 9 original data-testid attributes (tab-plugins, tab-themes, tab-updates, tab-cache, tab-files, tab-database, tab-ssl, tab-domain, tab-tools) preserved exactly on TabsTrigger elements, unchanged fetch/handler logic in handleTabChange (lines 155-162) untouched.",
+    "(B) new sidebar TabsList has data-testid='site-nav-sidebar', orientation='vertical' set on <Tabs>, plain <p> group-header labels (WordPress/Performans/Altyapı/Gelişmiş) interspersed as non-Tab children inside TabsList — verified against actual @base-ui/react node_modules source (tabs/list/TabsList.js -> internals/composite/root/CompositeRoot.js): TabsList/CompositeRoot renders children via useRenderElement without cloning/type-checking each child; only TabsPrimitive.Tab children register themselves into the composite list via context hooks. Plain <p> elements simply render inertly — they do NOT throw a runtime error and do NOT interfere with keyboard nav for actual Tab triggers (they're just skipped since unregistered).",
+    "(B) ChangeDomainDialog duplicate/regression check: grep confirms exactly ONE reference to `ChangeDomainDialog` component usage (line 728, inside the 'domain' TabsContent) plus the import statement (line 21, used — not dangling). The 'tools' TabsContent (lines 735-855) contains zero Globe icon or 'Domain Değiştir' references — confirms the card was correctly MOVED (not duplicated, not deleted) exactly as the review request describes. This avoided a real functionality regression that the design blueprint would have caused.",
+    "(B) Araçlar (Tools) tab: verified 3 sub-groups present exactly as specified — 'Site Durumu' (Bakım Modu, Arama Motoru), 'Güvenlik & Erişim' (Admin Şifresi, Dosya İzinleri), 'Sunucu' (Önbelleği Temizle, PHP Memory Limit) = 6 cards total, matching '7 minus moved Domain Değiştir'. All onClick handlers/actionLoading keys (tool-maintenance-on/off, tool-search-index-on/off, tool-fix-permissions, tool-flush-cache, tool-fix-memory) intact and match original toolAction/openResetPassDialog calls.",
+    "yarn tsc --noEmit run independently in this session: found exactly the same pre-existing errors documented across prior iterations (iteration_8) — Buffer/BodyInit type mismatch x2 (backup download routes), api/migration/route.ts (auth/headers/ctx undefined names, 3 lines), api/sites/[id]/users/route.ts (runWpCliJson missing export). Same 4 pre-existing files/issues as previously documented in PRD.md and iteration_8.json — zero NEW errors introduced by Faz 27's two changes."
+  ],
+  "updated_files": [],
+  "success_rate": {"backend": "100% (static review only, no live infra available)", "frontend": "100% (static JSX structural review only, no screenshot/browser possible)"},
+  "test_credentials": "N/A - no auth flow involved in this review",
+  "seed_data_creation": "None",
+  "retest_needed": false,
+  "main_agent_can_self_test": false,
+  "context_for_next_testing_agent": "Faz 27 review complete: both the repair-db DB-config bug fix and the site detail page sidebar IA restructuring were verified structurally sound with no issues found. No JSX tag-balance problems, no runtime-error risk from plain <p> children inside base-ui TabsList (verified against actual node_modules source), no duplicate/deleted ChangeDomainDialog functionality, and tsc shows zero new errors vs the 4 pre-existing ones already tracked. This was the first UI-focused review this session without live screenshot capability — relied on tag-count grep + node_modules library source inspection instead, both came back clean. No code changes were made by this testing agent (nothing needed fixing).",
+  "rca of the issue": "N/A - this iteration reviewed two already-implemented fixes (a bug fix + a UI restructuring), no new bug found during review."
+}

@@ -1,0 +1,118 @@
+{
+  "theme": "dark",
+  "archetype": "4 (Swiss & High-Contrast) / Control Room Aesthetic",
+  "design_system_status": "existing_preserved",
+  "colors": {
+    "background": {
+      "base": "hsl(240, 4%, 4%)",
+      "card": "hsl(240, 4%, 6%)",
+      "overlay": "hsl(240, 4%, 4%, 0.8)"
+    },
+    "border": {
+      "default": "hsl(240, 4%, 14%)",
+      "active": "hsl(217, 91%, 40%)"
+    },
+    "primary": {
+      "default": "hsl(217, 91%, 60%)",
+      "hover": "hsl(217, 91%, 65%)",
+      "foreground": "hsl(0, 0%, 100%)"
+    },
+    "text": {
+      "heading": "hsl(240, 5%, 96%)",
+      "body": "hsl(240, 5%, 80%)",
+      "muted": "hsl(240, 5%, 60%)"
+    },
+    "status": {
+      "critical": "hsl(0, 84%, 60%)",
+      "warning": "hsl(35, 90%, 55%)",
+      "success": "hsl(142, 70%, 45%)",
+      "info": "hsl(217, 91%, 60%)"
+    }
+  },
+  "typography": {
+    "font_families": {
+      "heading": "Cabinet Grotesk, sans-serif",
+      "body": "Manrope, sans-serif",
+      "mono": "JetBrains Mono, monospace"
+    },
+    "rules": {
+      "h1": "text-3xl sm:text-4xl font-black tracking-tighter text-heading",
+      "h2": "text-2xl sm:text-3xl font-bold tracking-tight text-heading",
+      "overline": "text-xs font-bold uppercase tracking-[0.2em] text-muted font-mono",
+      "technical_data": "text-sm font-mono tracking-tight text-body",
+      "body": "text-sm sm:text-base text-body leading-relaxed"
+    }
+  },
+  "layout_and_spacing": {
+    "grid_protocol": "Control Room",
+    "border_radius": "0.375rem (rounded-md for sharp edges)",
+    "container_padding": "p-6",
+    "gap_density": "gap-4 (tight data density)",
+    "table_density": "dense padding (py-2 px-3) for maximum data visibility"
+  },
+  "ux_improvement_blueprint": {
+    "1_action_buttons": {
+      "issue": "Icon-only buttons cause confusion and high risk of accidental destructive actions.",
+      "solution": "MANDATORY Tooltips for all icon-only buttons. Group safe actions together. Destructive actions (Delete, Restore) must be physically separated from safe actions, use red hover states, and require an AlertDialog confirmation.",
+      "components": ["Tooltip", "TooltipProvider", "TooltipTrigger", "TooltipContent", "AlertDialog"],
+      "test_id_pattern": "data-testid='action-[action_name]-[item_id]'"
+    },
+    "2_raw_technical_data": {
+      "issue": "Ugly container IDs and raw data shown to users.",
+      "solution": "Mask long IDs. Show friendly name (e.g., 'OpenLiteSpeed Service') and a truncated hash (e.g., 'op03h7ts...') in JetBrains Mono with a quick-copy icon button. Wrap full ID in a tooltip.",
+      "components": ["Badge", "Tooltip", "ClipboardCopyIcon"],
+      "test_id_pattern": "data-testid='service-id-badge'"
+    },
+    "3_loading_states": {
+      "issue": "Inconsistent loading. Some tabs use skeletons, others show 4 seconds of blank screen.",
+      "solution": "Implement a Universal Tab Skeleton pattern. Whenever a tab mounts or fetches, show a pulsing grid or table skeleton. NEVER leave the content area blank.",
+      "components": ["Skeleton"],
+      "test_id_pattern": "data-testid='tab-loading-skeleton'"
+    },
+    "4_activity_log_noise": {
+      "issue": "Repeated actions flood the log (e.g., 10x 'Backup deleted'). Lacks domain context.",
+      "solution": "Implement UI-level event grouping. If the same action occurs within 60 seconds, collapse into a single row with a counter badge '[10x]'. Ensure 'Target/Domain' is explicitly listed in a separate column or strong tag.",
+      "components": ["Badge", "Accordion"],
+      "test_id_pattern": "data-testid='log-entry-grouped-[id]'"
+    },
+    "5_list_navigation": {
+      "issue": "Plugins and long lists lack search/filter options.",
+      "solution": "Inject a standard 'DataTableToolbar' above all major lists (Plugins, Themes, Backups, Files). Must include a Search Input (left) and Status/Category Select dropdowns (right).",
+      "components": ["Input", "Select"],
+      "test_id_pattern": "data-testid='list-search-input'"
+    },
+    "6_file_manager_headers": {
+      "issue": "File manager columns (Size, Permissions, Date) are low visibility.",
+      "solution": "Convert table headers to the 'overline' typography style. Use uppercase, JetBrains Mono, wide tracking, and ensure contrast against the dark background.",
+      "test_id_pattern": "data-testid='table-header-[column_name]'"
+    },
+    "7_deep_linking": {
+      "issue": "Tab state is lost on page refresh.",
+      "solution": "Sync the Shadcn 'Tabs' value with URL Search Parameters (e.g., `?tab=plugins`). Update URL shallowly on tab click.",
+      "test_id_pattern": "data-testid='tab-trigger-[tab_name]'"
+    },
+    "8_critical_metrics": {
+      "issue": "Critical data (e.g., 87% Disk Usage) blends into the UI.",
+      "solution": "Implement a 'Global Alert Banner' component. If any core metric exceeds 85%, render a full-width red destructive Alert at the top of the Dashboard. Use a pulsing red status dot.",
+      "components": ["Alert", "AlertTitle", "AlertDescription"],
+      "test_id_pattern": "data-testid='critical-metric-alert'"
+    },
+    "9_friendly_errors": {
+      "issue": "Raw stack traces and env var errors are shown in the UI.",
+      "solution": "Catch raw errors in a boundary or component state. Display a user-friendly 'Configuration Issue' empty state. Hide the raw error inside a 'View Technical Details' collapsible accordion.",
+      "components": ["Alert", "Collapsible"],
+      "test_id_pattern": "data-testid='friendly-error-state'"
+    }
+  },
+  "instructions_to_main_agent": [
+    "READ THE ux_improvement_blueprint CAREFULLY. It contains the core tasks for this iteration.",
+    "Do NOT change the color palette, fonts, or basic layout structure. Maintain the existing 'Control Room' aesthetic.",
+    "Update Shadcn UI buttons in tables to use TooltipProvider. Ensure 'Delete' buttons use variant='destructive' and trigger an AlertDialog.",
+    "For the File Manager and Plugins list, implement a search bar at the top of the grid/table.",
+    "Ensure all lists use conditional rendering for loading states, displaying Shadcn Skeleton components instead of null.",
+    "Add logic to react-router or window.history to sync the current active Tab to the URL query string.",
+    "Create a Top Alert banner for disk/CPU/RAM usage above 85%. Make it visually arresting (red background, white text).",
+    "Intercept text errors like 'SHARED_REDIS_HOST env var not defined' and render a Shadcn Alert with a descriptive title and the raw error in a 'details' accordion.",
+    "Always apply 'data-testid' attributes to all new inputs, buttons, and critical informational wrappers."
+  ]
+}

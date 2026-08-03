@@ -1,0 +1,37 @@
+{
+  "summary": "STATIC CODE REVIEW ONLY (per environment_constraint_CRITICAL — no Postgres/.env/SSH/Coolify/Drive in this sandbox, no dynamic/browser testing attempted). Reviewed: domscan.ts, google-drive.ts, ssh.ts (execWithTimeout), shared-hosting.ts (exportSharedSiteDatabase/exportSharedSiteFiles), backup-engine.ts (runBackup rewrite), schema.ts, instrumentation.ts DDL, api/sites/[id]/domain-info, api/settings + api/settings/config, api/backup + api/backup/[id], rbac.ts, cron.ts, config.ts, and frontend: settings 'Domain Takibi' tab, sites/[id] DomainTab (modeled on SslTab), sites list pill badge, backups page logs panel/polling. Also independently re-ran `npx tsc --noEmit` to confirm the 4 pre-existing errors (unrelated files) are unchanged and no new type errors were introduced by this session's edits — confirmed.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "src/lib/backup-engine.ts runBackup()", "issue": "Edge case (as requested, flagging per agent_to_agent_context_note): when BACKUP_WATCHDOG_MS (2h) fires first, the outer withTimeout() rejects and DB is marked status='failed', but the orphaned performBackup() promise is NOT cancelled — it keeps running in the background (SSH exec, Drive upload continue consuming resources). If it later succeeds: (a) its appendLog() calls continue writing to backup.logs on the already-'failed' row (confusing trailing log lines after a 'failed' status, though no duplicate status write occurs since the outer Promise is already settled), and (b) any resulting Google Drive upload is completely orphaned — gdriveFileId/webViewLink are silently discarded, so the uploaded backup file is never linked in DB and can't be pruned/tracked/deleted from the UI, silently wasting Drive storage. Not a regression from previous behavior and not the reported bug, but worth a TODO (e.g. AbortController-based cancellation or at least logging 'orphaned upload fileId=X' for manual cleanup)."},
+      {"endpoint": "src/lib/ssh.ts execWithTimeout()", "issue": "Correctly rejects on timeout, but does not kill/interrupt the underlying remote process (ssh.execCommand has no cancel API) — the remote docker exec mysqldump/tar keeps running server-side after the JS-side promise rejects. This is fully mitigated by the shell-level `timeout 3300s` prefix already in shared-hosting.ts (the two-layer protection mentioned in the request), so no actual bug — just confirming the JS-level guard alone would not be sufficient without the shell-level companion, which is present."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": []
+  },
+  "test_report_links": [],
+  "action_items": [
+    "(Low priority / optional) Consider logging orphaned Drive fileId when BACKUP_WATCHDOG_MS fires before performBackup() settles, so orphaned uploaded files can be manually identified/cleaned from Drive.",
+    "No blocking issues found — code is ready for the user's real end-to-end test on wp-test.canturan.dev."
+  ],
+  "critical_code_review_comments": [
+    "domscan.ts: correct X-API-Key header, AbortController timeout (10-15s), correct field mapping (registrar/expiry_date/nameservers), persists connection status to app_settings via onConflictDoUpdate — reload-safe. Good.",
+    "google-drive.ts: every drive.* call now has both gaxios `timeout` option AND withTimeout() Promise.race double-guard (20s metadata / 45min transfer) — directly fixes the reported root cause (previously zero timeouts existed).",
+    "ssh.ts execWithTimeout + shared-hosting.ts shell `timeout 3300s` prefix: correct double-layer protection. tar exit-code handling `[ $TAR_EXIT -le 1 ] && exit 0 || exit $TAR_EXIT` correctly treats tar warnings (exit 1) as success and timeout's exit-124 (or any exit>=2) as real failure — verified by reading the shell logic char-by-char.",
+    "backup-engine.ts: onLog/appendLog is now correctly threaded into exportSharedSiteDatabase/exportSharedSiteFiles/uploadToDrive (previously root cause of 'no log at all') — confirmed via grep, all three call sites pass `appendLog`.",
+    "RBAC: domain-info POST correctly uses requirePermission(ctx, 'site.write') which maps to 'operator' minimum in rbac.ts PERMISSION_MAP — correct, matches other site-mutation endpoints. GET uses requireAuth() only (any authenticated role, consistent with 'cached/free read' intent).",
+    "schema.ts / instrumentation.ts: backup.logs and wp_site domain* columns added via idempotent `ALTER TABLE ADD COLUMN IF NOT EXISTS` — checked all SELECT * / column-list queries against `backup` (api/backup/route.ts explicit column list already includes `logs`; api/backup/[id]/route.ts uses `select()` which will just include the new column, non-breaking) and against `wpSite` (api/sites/route.ts and site detail route use select() — non-breaking, new nullable columns won't break existing consumers since TypeScript types are inferred from schema and all new fields are optional/nullable).",
+    "Frontend DomainTab (sites/[id]/page.tsx) is a faithful 1:1 pattern copy of SslTab with matching color thresholds (>30 green / 7-30 amber / <7 red) and correct data-testid coverage (tab-domain, domain-tab, domain-days-remaining, domain-recheck-btn). Sites list pill badge (sites/page.tsx) uses identical threshold logic and has data-testid=domain-expiry-badge-{id}. Settings page Domain Takibi tab reuses existing ConfiguredStatus/TestBtn/SaveBtn components consistent with Coolify/SSH tab patterns, and correctly re-fetches /api/settings after test-domscan to refresh the persisted badge.",
+    "Backups page: 4s silent polling correctly gated on `backups.some(b => b.status === 'running')` (won't poll when nothing running), logs toggle uses per-row data-testid=toggle-logs-{id}/logs-panel-{id}, and `.terminal-log` <pre> block for log display — all consistent with request description."
+  ],
+  "updated_files": [],
+  "success_rate": {"backend": "Not applicable — static review only, no runnable backend in this sandbox (by design)", "frontend": "Not applicable — static review only, no runnable frontend in this sandbox (by design)"},
+  "seed_data_creation": "None — no DB available in this sandbox.",
+  "retest_needed": false,
+  "main_agent_can_self_test": false,
+  "context_for_next_testing_agent": "This sandbox genuinely cannot run this app (no Postgres, no .env, no SSH target, no Docker, no Drive OAuth) — this is confirmed by-design per the user's prior session, not a bug. All testing this round was static source-code review + `npx tsc --noEmit` re-verification (confirmed identical pre-existing 4 errors, zero new ones). No critical or high-priority bugs found in the DomScan integration or the backup-hang timeout fix. One legitimate minor edge case documented above (orphaned background performBackup() after watchdog timeout can produce untracked Drive uploads + trailing log writes to an already-failed row) — this is a rare 2h-timeout-exceeded scenario, not the originally reported bug, and does not block shipping. Real end-to-end verification (actual backup run against wp-test.canturan.dev, actual DomScan live lookups, actual Settings page interaction) must be done by the user on their live server as stated in the request.",
+  "rca_of_the_issue": "Not applicable for this round — no new bug reproduced; this was a review of an already-implemented fix for a previously diagnosed bug (backup hang due to missing timeouts + unwired onLog callbacks), and the fix logic was traced and confirmed correct in source."
+}
