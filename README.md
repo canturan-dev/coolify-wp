@@ -2,6 +2,8 @@
 
 A Next.js application for managing WordPress deployments via Coolify.
 
+> v0.1.1 — last updated 2026-08-03
+
 ## Getting Started
 
 First, run the development server:
