@@ -889,6 +889,40 @@ export default function SiteDetailPage() {
                       </Button>
                     </div>
                   </div>
+
+                  {/* Permalink Onar */}
+                  <div className={cardCls}>
+                    <div className="px-4 pt-4 pb-4">
+                      <div className="flex items-center gap-2 mb-1">
+                        <Globe className="h-3.5 w-3.5 text-zinc-400" strokeWidth={1.5} />
+                        <p className="text-sm font-semibold text-white">Permalink Onar</p>
+                      </div>
+                      <p className="text-xs text-zinc-500 mb-3">
+                        İçerik sayfaları 404 veriyorsa: permalink yapısını ayarlar,
+                        .htaccess kurallarını yeniden yazar ve OLS&apos;yi yeniden başlatır.
+                      </p>
+                      <Button
+                        variant="outline" size="sm"
+                        disabled={!!actionLoading}
+                        onClick={async () => {
+                          setActionLoading("tool-repair-permalinks");
+                          try {
+                            const res = await fetch(`/api/sites/${id}/repair-permalinks`, { method: "POST" });
+                            if (!res.ok) throw new Error((await res.json()).error);
+                            toast.success("Permalink kuralları yenilendi, OLS yeniden başlatıldı");
+                          } catch (e) { toast.error(e instanceof Error ? e.message : "İşlem başarısız"); }
+                          finally { setActionLoading(null); }
+                        }}
+                        className={`h-7 text-xs ${btnOutline}`}
+                        data-testid="repair-permalinks-btn"
+                      >
+                        {actionLoading === "tool-repair-permalinks"
+                          ? <Loader2 className="h-3 w-3 mr-1.5 animate-spin" />
+                          : <RefreshCw className="h-3 w-3 mr-1.5" strokeWidth={1.5} />}
+                        Permalink Onar
+                      </Button>
+                    </div>
+                  </div>
                 </div>
               </div>
             </div>
