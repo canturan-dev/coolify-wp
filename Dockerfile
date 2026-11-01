@@ -5,16 +5,24 @@ FROM base AS deps
 RUN apk add --no-cache libc6-compat openssh-client
 WORKDIR /app
 COPY package*.json ./
-RUN npm install
+# `npm ci`: package-lock.json'a birebir uyar (her deploy'da bağımlılık çözümlemesi
+# yapmaz). Cache mount sayesinde paketler her build'de yeniden indirilmez.
+RUN --mount=type=cache,target=/root/.npm npm ci --no-audit --no-fund
 
 # Build aşaması
 FROM base AS builder
 WORKDIR /app
 COPY --from=deps /app/node_modules ./node_modules
 COPY . .
-ENV NODE_OPTIONS="--max-old-space-size=4096"
-RUN npm run build
-RUN npx drizzle-kit generate
+ENV NEXT_TELEMETRY_DISABLED=1
+# Build, 12 WordPress sitesiyle AYNI host'ta çalışıyor ve Coolify'ın Resource
+# Limits ayarı build aşamasına UYGULANMIYOR. 4096MB heap host'u swap'e sokup
+# kilitliyordu → heap 2048MB ile sınırlı, `nice -n 19` ile de CPU önceliği
+# sitelere bırakılıyor (build biraz uzar ama siteler yanıt vermeye devam eder).
+ENV NODE_OPTIONS="--max-old-space-size=2048"
+RUN nice -n 19 npm run build
+# NOT: `drizzle-kit generate` buradan kaldırıldı — migration'lar zaten repoda
+# (drizzle/*.sql); build sırasında yeni migration üretmek gereksiz ve riskliydi.
 
 # Production aşaması
 FROM base AS runner

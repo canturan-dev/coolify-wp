@@ -1,10 +1,11 @@
 import type { Metadata } from "next";
-import { Manrope, JetBrains_Mono } from "next/font/google";
+// Fontlar npm paketinden (self-hosted) geliyor — `next/font/google` build
+// sırasında fonts.googleapis.com'a bağlanıyordu; sunucu yük altındayken bu
+// istek bozuk dönüp build'i 12 dk sonra "next/font ... reading '1'" ile düşürüyordu.
+import "@fontsource-variable/manrope/wght.css";
+import "@fontsource-variable/jetbrains-mono/wght.css";
 import "./globals.css";
 import { Toaster } from "@/components/ui/sonner";
-
-const manrope = Manrope({ subsets: ["latin"], weight: ["400", "500", "600", "700"], variable: "--font-sans", display: "swap" });
-const jetbrainsMono = JetBrains_Mono({ subsets: ["latin"], variable: "--font-mono", display: "swap" });
 
 export const metadata: Metadata = {
   title: "CoolWP Panel — Control Room",
@@ -18,7 +19,7 @@ export default function RootLayout({
 }) {
   return (
     <html lang="tr" className="dark">
-      <body className={`${manrope.variable} ${jetbrainsMono.variable} font-[family-name:var(--font-sans)] antialiased`}>
+      <body className="font-[family-name:var(--font-sans)] antialiased">
         {children}
         <Toaster richColors position="top-right" />
       </body>
