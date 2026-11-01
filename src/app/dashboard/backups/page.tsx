@@ -176,9 +176,7 @@ export default function BackupsPage() {
     } catch {}
   }
 
-  useEffect(() => { fetchData(); }, []);
-
-  useEffect(() => { if (settingsOpen) fetchSettings(); }, [settingsOpen]);
+  useEffect(() => { queueMicrotask(fetchData); }, []);
 
   // Çalışan (status="running") bir yedek veya devam eden bir geri yükleme
   // varken 4 saniyede bir canlı log/durum güncellemesi çek — donma teşhisi
@@ -264,7 +262,7 @@ export default function BackupsPage() {
           <p className="text-sm text-zinc-500 mt-1.5">WordPress yedeklerinizi yönetin{driveConfigured && " · Google Drive aktif"}</p>
         </div>
         <Button
-          variant="outline" onClick={() => setSettingsOpen(true)}
+          variant="outline" onClick={() => { setSettingsOpen(true); fetchSettings(); }}
           className="h-9 text-sm border-white/10 text-zinc-300 hover:bg-white/5 gap-2 shrink-0"
           data-testid="backup-settings-open-btn"
         >
@@ -578,7 +576,7 @@ export default function BackupsPage() {
                           })}
                         </span>
                       </div>
-                      <p className="text-[11px] text-zinc-600 mt-0.5">Bu panelde bu domain'e ait bir site yönetilmiyor.</p>
+                      <p className="text-[11px] text-zinc-600 mt-0.5">Bu panelde bu domain&apos;e ait bir site yönetilmiyor.</p>
                     </div>
                     <div className="flex items-center gap-2 shrink-0">
                       <IconActionButton

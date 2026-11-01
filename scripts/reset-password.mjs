@@ -46,7 +46,7 @@ let dbUrl = process.env.DATABASE_URL;
 if (!dbUrl && fs.existsSync(envFile)) {
   const content = fs.readFileSync(envFile, "utf8");
   const match = content.match(/^DATABASE_URL=(.+)$/m);
-  if (match) dbUrl = match[1].trim();
+  if (match) dbUrl = match[1].trim().replace(/^['"]|['"]$/g, "");
 }
 
 if (!dbUrl) {
@@ -55,29 +55,31 @@ if (!dbUrl) {
   process.exit(0);
 }
 
-// pg ile direkt güncelle
-let pg;
+// Projede kurulu olan `postgres` paketi ile direkt güncelle — eskiden `pg`
+// modülü aranıyordu ama projede kurulu değil, script her zaman sadece SQL
+// basıp çıkıyordu.
+let postgres;
 try {
   const require = createRequire(import.meta.url);
-  pg = require("pg");
+  postgres = require("postgres");
 } catch {
-  console.log("\npg modülü bulunamadı. Aşağıdaki SQL'i veritabanında elle çalıştır:\n");
+  console.log("\npostgres modülü bulunamadı. Aşağıdaki SQL'i veritabanında elle çalıştır:\n");
   printSql(hash, email);
   process.exit(0);
 }
 
-const client = new pg.Client({ connectionString: dbUrl });
-await client.connect();
+const sql = postgres(dbUrl, { max: 1 });
 
-const res = await client.query(
-  `UPDATE account SET password = $1
-   WHERE "userId" = (SELECT id FROM "user" WHERE email = $2)`,
-  [hash, email]
-);
+// Sadece e-posta/şifre (credential) hesabı güncellenir
+const res = await sql`
+  UPDATE account SET password = ${hash}, "updatedAt" = ${new Date()}
+  WHERE "providerId" = 'credential'
+    AND "userId" = (SELECT id FROM "user" WHERE email = ${email})
+`;
 
-await client.end();
+await sql.end();
 
-if (res.rowCount === 0) {
+if (res.count === 0) {
   console.error(`\nHata: '${email}' e-postasına sahip kullanıcı bulunamadı.`);
   process.exit(1);
 }
@@ -87,5 +89,5 @@ console.log("Artık yeni şifrenle giriş yapabilirsin.");
 
 function printSql(hash, email) {
   console.log(`UPDATE account SET password = '${hash}'`);
-  console.log(`WHERE "userId" = (SELECT id FROM "user" WHERE email = '${email}');`);
+  console.log(`WHERE "providerId" = 'credential' AND "userId" = (SELECT id FROM "user" WHERE email = '${email.replace(/'/g, "''")}');`);
 }

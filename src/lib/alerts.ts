@@ -44,7 +44,16 @@ export async function getNotificationConfig(): Promise<NotificationConfig> {
   const [row] = await db.select().from(appSettings).where(eq(appSettings.key, CONFIG_KEY));
   if (!row?.value) return DEFAULT;
   try {
-    return { ...DEFAULT, ...(JSON.parse(row.value) as Partial<NotificationConfig>) };
+    // Bölüm bazında birleştir — sığ birleştirmede kayıtlı `events` objesi
+    // DEFAULT.events'i tamamen eziyordu; sonradan eklenen olaylar (ör.
+    // siteRecovered, malwareFound) eski kayıtlarda `undefined` → hiç gönderilmiyordu.
+    const saved = JSON.parse(row.value) as Partial<NotificationConfig>;
+    return {
+      telegram: { ...DEFAULT.telegram, ...(saved.telegram ?? {}) },
+      discord:  { ...DEFAULT.discord, ...(saved.discord ?? {}) },
+      slack:    { ...DEFAULT.slack, ...(saved.slack ?? {}) },
+      events:   { ...DEFAULT.events, ...(saved.events ?? {}) },
+    };
   } catch {
     return DEFAULT;
   }
@@ -90,8 +99,15 @@ const EMOJI: Record<AlertMessage["level"], string> = {
   info: "ℹ️", warning: "⚠️", error: "🚨",
 };
 
+/** Telegram (legacy) Markdown özel karakterlerini escape eder — escape edilmezse
+ * `wp_options`, `site_com` gibi metinlerdeki `_` / `*` yüzünden Telegram mesajı
+ * "can't parse entities" (HTTP 400) ile REDDEDİYOR ve bildirim sessizce kayboluyordu. */
+function escapeTelegramMd(s: string): string {
+  return s.replace(/([_*`[])/g, "\\$1");
+}
+
 async function sendTelegram(t: NotificationConfig["telegram"], msg: AlertMessage) {
-  const text = `${EMOJI[msg.level]} *${msg.title}*\n\n${msg.body}${msg.url ? `\n\n${msg.url}` : ""}`;
+  const text = `${EMOJI[msg.level]} *${escapeTelegramMd(msg.title)}*\n\n${escapeTelegramMd(msg.body)}${msg.url ? `\n\n${msg.url}` : ""}`;
   const url = `https://api.telegram.org/bot${t.botToken}/sendMessage`;
   await fetch(url, {
     method: "POST",

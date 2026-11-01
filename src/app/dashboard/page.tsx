@@ -50,7 +50,10 @@ export default async function DashboardPage() {
     {
       label: "Toplam Yedek",
       value: totalBackupCount,
-      sub: recentBackups.length > 0 ? "son yedek güvende" : "yedek alınmadı",
+      // En son yedek başarısız/devam ediyorsa "güvende" demek yanıltıcı
+      sub: recentBackups.length === 0 ? "yedek alınmadı"
+        : recentBackups[0].status === "completed" ? "son yedek güvende"
+        : recentBackups[0].status === "failed" ? "son yedek başarısız" : "yedek alınıyor",
       icon: Database,
       color: "text-violet-400",
       barColor: "bg-violet-500",
@@ -84,7 +87,7 @@ export default async function DashboardPage() {
     error: "text-red-400 bg-red-500/10 border-red-500/20",
   };
 
-  const now = new Date().toLocaleString("tr-TR", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
+  const now = new Date().toLocaleString("tr-TR", { timeZone: "Europe/Istanbul", day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
 
   return (
     <div className="space-y-8 max-w-6xl">
@@ -188,7 +191,7 @@ export default async function DashboardPage() {
                       <div className="flex items-center gap-1 mt-0.5">
                         <Clock className="h-2.5 w-2.5 text-zinc-600" />
                         <p className="text-[10px] text-zinc-600 font-mono">
-                          {b.createdAt ? new Date(b.createdAt).toLocaleDateString("tr-TR", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" }) : "—"}
+                          {b.createdAt ? new Date(b.createdAt).toLocaleDateString("tr-TR", { timeZone: "Europe/Istanbul", day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" }) : "—"}
                         </p>
                       </div>
                     </div>

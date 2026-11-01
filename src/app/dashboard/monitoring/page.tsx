@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
-import { Activity, RefreshCw, CheckCircle2, AlertCircle, Clock, ExternalLink, Loader2, Zap } from "lucide-react";
+import { Activity, RefreshCw, ExternalLink, Loader2, Zap } from "lucide-react";
 
 interface MonitorEntry {
   siteId: string;
@@ -48,11 +48,12 @@ export default function MonitoringPage() {
   async function checkAll() {
     setCheckingAll(true);
     try {
-      await fetch("/api/monitor", { method: "POST" });
+      const res = await fetch("/api/monitor", { method: "POST" });
+      if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error ?? "Kontrol başlatılamadı");
       toast.success("Tüm siteler kontrol ediliyor...");
       setTimeout(fetchData, 4000);
-    } catch {
-      toast.error("Kontrol başlatılamadı");
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Kontrol başlatılamadı");
     } finally {
       setTimeout(() => setCheckingAll(false), 4000);
     }
@@ -75,7 +76,7 @@ export default function MonitoringPage() {
     }
   }
 
-  useEffect(() => { fetchData(); }, []);
+  useEffect(() => { queueMicrotask(fetchData); }, []);
 
   const upCount      = data.filter((d) => d.status === "up").length;
   const downCount    = data.filter((d) => d.status === "down").length;

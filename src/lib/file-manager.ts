@@ -68,6 +68,32 @@ function ensureOk(res: { stdout: string; stderr: string; code: number | null }, 
   if (res.code !== 0 && res.code !== null) throw new Error(`${msg}: ${res.stderr || res.stdout}`);
 }
 
+/**
+ * Sembolik bağ (symlink) koruması: `safeJoin` sadece ".." bileşenlerini
+ * engelliyor — ama komutlar container'da ROOT olarak çalıştığı için docroot
+ * içindeki bir symlink (ör. bir eklentinin/site sahibinin oluşturduğu
+ * `x -> /etc` veya `x -> ../../başka-site.com`) üzerinden docroot DIŞINA
+ * okuma/yazma/silme yapılabiliyordu. Gerçek (çözümlenmiş) yolun docroot
+ * altında kaldığı doğrulanır. `mode: "parent"` → son bileşen takip edilmez
+ * (silme/yeniden adlandırma symlink'in kendisine uygulanır, hedefine değil).
+ */
+async function assertInsideRoot(
+  run: OlsCtx["run"],
+  domain: string,
+  p: string,
+  mode: "full" | "parent" = "full"
+): Promise<void> {
+  const root = olsDocRoot(domain);
+  const target = mode === "parent" ? p.slice(0, p.lastIndexOf("/")) || root : p;
+  const res = await run(`readlink -m ${dq(root)} && readlink -m ${dq(target)}`);
+  if (res.code !== 0 && res.code !== null) return; // readlink yoksa/başarısızsa mevcut davranış korunur
+  const [realRoot, realTarget] = res.stdout.split("\n").map((s) => s.trim());
+  if (!realRoot || !realTarget) return;
+  if (realTarget !== realRoot && !realTarget.startsWith(realRoot + "/")) {
+    throw new Error("Geçersiz dosya yolu (docroot dışına işaret eden sembolik bağ)");
+  }
+}
+
 /** Yerel bir dosyayı sunucu üzerinden container içine kopyalar + www-data sahipliği verir */
 async function pushLocalFile(ctx: OlsCtx, localPath: string, containerPath: string): Promise<void> {
   const remoteTmp = `/tmp/coolwp_fm_${Date.now()}_${Math.random().toString(36).slice(2)}`;
@@ -84,6 +110,7 @@ async function pushLocalFile(ctx: OlsCtx, localPath: string, containerPath: stri
 export async function listDir(domain: string, rel: string): Promise<FileEntry[]> {
   return withOls(async ({ run }) => {
     const p = safeJoin(domain, rel);
+    await assertInsideRoot(run, domain, p);
     const res = await run(`find ${dq(p)} -maxdepth 1 -mindepth 1 -printf '%y\\t%s\\t%T@\\t%m\\t%f\\n'`);
     ensureOk(res, "Dizin okunamadı");
     const entries: FileEntry[] = res.stdout
@@ -110,6 +137,7 @@ export async function listDir(domain: string, rel: string): Promise<FileEntry[]>
 export async function readFileContent(domain: string, rel: string): Promise<{ content: string; size: number }> {
   return withOls(async ({ run }) => {
     const p = safeJoin(domain, rel);
+    await assertInsideRoot(run, domain, p);
     const st = await run(`stat -c %s ${dq(p)}`);
     ensureOk(st, "Dosya bulunamadı");
     const size = Number(st.stdout.trim()) || 0;
@@ -129,7 +157,9 @@ export async function writeFileContent(domain: string, rel: string, content: str
   try {
     await fs.writeFile(localPath, content, "utf-8");
     await withOls(async (ctx) => {
-      await pushLocalFile(ctx, localPath, safeJoin(domain, rel));
+      const p = safeJoin(domain, rel);
+      await assertInsideRoot(ctx.run, domain, p);
+      await pushLocalFile(ctx, localPath, p);
     });
   } finally {
     await fs.rm(tmpDir, { recursive: true, force: true }).catch(() => {});
@@ -139,7 +169,9 @@ export async function writeFileContent(domain: string, rel: string, content: str
 export async function uploadLocalFile(domain: string, dirRel: string, fileName: string, localPath: string): Promise<void> {
   const name = safeName(fileName);
   await withOls(async (ctx) => {
-    await pushLocalFile(ctx, localPath, safeJoin(domain, dirRel ? `${dirRel}/${name}` : name));
+    const p = safeJoin(domain, dirRel ? `${dirRel}/${name}` : name);
+    await assertInsideRoot(ctx.run, domain, p);
+    await pushLocalFile(ctx, localPath, p);
   });
 }
 
@@ -149,15 +181,20 @@ export async function downloadFile(domain: string, rel: string): Promise<{ buffe
   try {
     return await withOls(async (ctx) => {
       const p = safeJoin(domain, rel);
+      await assertInsideRoot(ctx.run, domain, p);
       const st = await ctx.run(`stat -c %s ${dq(p)}`);
       ensureOk(st, "Dosya bulunamadı");
       const size = Number(st.stdout.trim()) || 0;
       if (size > MAX_DOWNLOAD_SIZE) throw new Error("İndirme limiti 100MB");
       const remoteTmp = `/tmp/coolwp_dl_${Date.now()}_${Math.random().toString(36).slice(2)}`;
-      const cp = await ctx.ssh.execCommand(`docker cp ${ctx.container}:${shq(p)} ${shq(remoteTmp)}`);
-      if (cp.code !== 0 && cp.code !== null) throw new Error(`docker cp hatası: ${cp.stderr || cp.stdout}`);
-      await ctx.ssh.getFile(localPath, remoteTmp);
-      await ctx.ssh.execCommand(`rm -f ${shq(remoteTmp)}`).catch(() => {});
+      try {
+        const cp = await ctx.ssh.execCommand(`docker cp ${ctx.container}:${shq(p)} ${shq(remoteTmp)}`);
+        if (cp.code !== 0 && cp.code !== null) throw new Error(`docker cp hatası: ${cp.stderr || cp.stdout}`);
+        await ctx.ssh.getFile(localPath, remoteTmp);
+      } finally {
+        // getFile hata verse de sunucudaki geçici kopya silinsin (önceden sızıyordu)
+        await ctx.ssh.execCommand(`rm -rf ${shq(remoteTmp)}`).catch(() => {});
+      }
       const buffer = await fs.readFile(localPath);
       return { buffer, name: p.split("/").pop() || "download" };
     });
@@ -170,6 +207,7 @@ export async function makeDir(domain: string, rel: string, name: string): Promis
   const n = safeName(name);
   await withOls(async ({ run }) => {
     const p = safeJoin(domain, rel ? `${rel}/${n}` : n);
+    await assertInsideRoot(run, domain, p);
     ensureOk(await run(`mkdir -p ${dq(p)} && chown www-data:www-data ${dq(p)}`), "Klasör oluşturulamadı");
   });
 }
@@ -178,6 +216,7 @@ export async function deleteEntry(domain: string, rel: string): Promise<void> {
   await withOls(async ({ run }) => {
     const p = safeJoin(domain, rel);
     if (p === olsDocRoot(domain)) throw new Error("Kök dizin silinemez");
+    await assertInsideRoot(run, domain, p, "parent");
     ensureOk(await run(`rm -rf ${dq(p)}`), "Silinemedi");
   });
 }
@@ -187,6 +226,7 @@ export async function renameEntry(domain: string, rel: string, newName: string):
   await withOls(async ({ run }) => {
     const p = safeJoin(domain, rel);
     if (p === olsDocRoot(domain)) throw new Error("Kök dizin yeniden adlandırılamaz");
+    await assertInsideRoot(run, domain, p, "parent");
     const parent = p.slice(0, p.lastIndexOf("/"));
     ensureOk(await run(`mv ${dq(p)} ${dq(`${parent}/${n}`)}`), "Yeniden adlandırılamadı");
   });
@@ -196,6 +236,7 @@ export async function renameEntry(domain: string, rel: string, newName: string):
 export async function extractArchive(domain: string, rel: string): Promise<void> {
   await withOls(async (ctx) => {
     const p = safeJoin(domain, rel);
+    await assertInsideRoot(ctx.run, domain, p);
     const dir = p.slice(0, p.lastIndexOf("/")) || olsDocRoot(domain);
     const lower = p.toLowerCase();
 
@@ -253,10 +294,13 @@ export async function tailFile(
 ): Promise<{ content: string; size: number; exists: boolean }> {
   return withOls(async ({ run }) => {
     const p = safeJoin(domain, rel);
+    await assertInsideRoot(run, domain, p);
     const st = await run(`stat -c %s ${dq(p)} 2>/dev/null || echo -1`);
     const size = Number(st.stdout.trim());
     if (!Number.isFinite(size) || size < 0) return { content: "", size: 0, exists: false };
-    const res = await run(`tail -c ${maxBytes} ${dq(p)} | base64 -w0`);
+    // Shell'e yalnızca pozitif tamsayı geçsin (çağıran taraf string/NaN verse bile)
+    const bytes = Math.max(1, Math.floor(Number(maxBytes)) || 200_000);
+    const res = await run(`tail -c ${bytes} ${dq(p)} | base64 -w0`);
     ensureOk(res, "Dosya okunamadı");
     return { content: Buffer.from(res.stdout.replace(/\s/g, ""), "base64").toString("utf-8"), size, exists: true };
   });
@@ -266,6 +310,7 @@ export async function tailFile(
 export async function clearFile(domain: string, rel: string): Promise<void> {
   await withOls(async ({ run }) => {
     const p = safeJoin(domain, rel);
+    await assertInsideRoot(run, domain, p);
     ensureOk(await run(`: > ${dq(p)} && chown www-data:www-data ${dq(p)}`), "Dosya temizlenemedi");
   });
 }

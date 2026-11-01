@@ -14,6 +14,11 @@ interface CoreUpdate {
   update_type: string;
 }
 
+/** WP-CLI'ye konumsal argüman olarak giden slug; "-" ile başlayan değerler
+ *  `--exec=<php>` / `--require=<dosya>` gibi global WP-CLI seçeneği olarak
+ *  yorumlanıp container'da keyfi PHP çalıştırılabiliyordu. */
+const WP_SLUG_RE = /^[A-Za-z0-9_][A-Za-z0-9_.-]*$/;
+
 async function getSite(id: string) {
   const [site] = await db.select().from(wpSite).where(eq(wpSite.id, id));
   return site ?? null;
@@ -107,6 +112,8 @@ export async function POST(
     type: "core" | "plugin" | "theme" | "all-plugins" | "all-themes";
     slug?: string;
   };
+  if (slug !== undefined && (typeof slug !== "string" || !WP_SLUG_RE.test(slug)))
+    return NextResponse.json({ error: "Geçersiz slug" }, { status: 400 });
 
   let result;
   if (type === "core") {

@@ -27,7 +27,12 @@ export default function LoginPage() {
     e.preventDefault();
     setLoading(true);
     try {
-      await signIn.email({ email, password });
+      // better-auth hatalı girişte throw etmez, { error } döner
+      const { error } = await signIn.email({ email, password });
+      if (error) {
+        toast.error(error.status === 429 && error.message ? error.message : "E-posta veya şifre hatalı");
+        return;
+      }
       router.push("/dashboard");
     } catch {
       toast.error("E-posta veya şifre hatalı");

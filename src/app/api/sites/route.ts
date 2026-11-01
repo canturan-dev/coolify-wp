@@ -130,14 +130,15 @@ export async function DELETE(request: Request) {
   if (!id) return NextResponse.json({ error: "ID gerekli" }, { status: 400 });
 
   const [site] = await db.select().from(wpSite).where(eq(wpSite.id, id));
-  if (site?.hostingMode === "shared") {
+  if (!site) return NextResponse.json({ error: "Site bulunamadı" }, { status: 404 });
+  if (site.hostingMode === "shared") {
     await removeSiteFromSharedStack(site.domain).catch((e) => console.error("Paylaşımlı container temizleme hatası:", e));
   }
 
   await db.delete(wpSite).where(eq(wpSite.id, id));
   await logActivity({
     ctx, action: "site.delete", targetType: "site",
-    targetId: id, targetLabel: site?.domain ?? id, status: "success",
+    targetId: id, targetLabel: site.domain, status: "success",
   });
   return NextResponse.json({ success: true });
 }

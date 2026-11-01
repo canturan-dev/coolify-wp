@@ -258,6 +258,39 @@ async function ensureResourceType(stack: HostingStackInfo): Promise<HostingStack
   return updated;
 }
 
+/**
+ * Aynı süreçte eşzamanlı çalışan read-modify-write işlemlerini (OLS
+ * httpd_config.conf düzenleme, Coolify compose/docker_compose_domains PATCH)
+ * sıraya sokar — iki site aynı anda kurulurken birinin değişikliği diğerinin
+ * yazmasıyla EZİLMESİN (kayıp güncelleme).
+ */
+function createSerialLock() {
+  let tail: Promise<unknown> = Promise.resolve();
+  return <T>(fn: () => Promise<T>): Promise<T> => {
+    const run = tail.then(fn, fn);
+    tail = run.catch(() => {});
+    return run;
+  };
+}
+const withOlsConfigLock = createSerialLock();
+const withRoutingLock = createSerialLock();
+
+/** Compose `labels` alanı dizi (["k=v"]) veya map ({k: v}) olabilir — her zaman diziye çevirir. */
+function labelsToArray(labels: unknown): string[] {
+  if (Array.isArray(labels)) return labels.map(String);
+  if (labels && typeof labels === "object") {
+    return Object.entries(labels as Record<string, unknown>).map(([k, v]) => `${k}=${v ?? ""}`);
+  }
+  return [];
+}
+
+/** WP-CLI sonucu başarısızsa anlamlı bir hata fırlatır (kritik kurulum adımları için). */
+function assertWpCliOk(res: { code: number | null; stdout: string; stderr: string }, label: string): void {
+  if (res.code !== 0 && res.code !== null) {
+    throw new Error(`${label} başarısız (exit ${res.code}): ${(res.stderr || res.stdout || "bilinmeyen hata").trim().slice(0, 500)}`);
+  }
+}
+
 function routerName(domain: string): string {
   return "site-" + domain.replace(/[^a-zA-Z0-9]/g, "-").toLowerCase().slice(0, 50);
 }
@@ -422,10 +455,12 @@ export async function exportSharedSiteFiles(
       `TAR_EXIT=$?; [ $TAR_EXIT -le 1 ] && exit 0 || exit $TAR_EXIT`,
       EXPORT_TIMEOUT_MS, "Dosya arşivleme"
     );
-    if (code !== 0 && code !== null) {
-      throw new Error(`Dosya arşivleme hatası (exit ${code}): ${stderr}`);
-    }
+    // tar stderr'i dosyaya yönlendirildiği için hata durumunda da (önce) okunmalı —
+    // aksi halde hata mesajı boş kalıyor ve uyarı dosyası /tmp'de sızıyordu.
     const { stdout: tarWarn } = await ssh.execCommand(`cat /tmp/tar_warn_${ts}.txt 2>/dev/null; rm -f /tmp/tar_warn_${ts}.txt`);
+    if (code !== 0 && code !== null) {
+      throw new Error(`Dosya arşivleme hatası (exit ${code}): ${(stderr || tarWarn).trim().slice(0, 500)}`);
+    }
     if (tarWarn.trim()) {
       await safeLog(`tar uyarısı (kritik değil): ${tarWarn.trim().slice(0, 200)}`);
     }
@@ -573,8 +608,12 @@ async function readOlsHttpdConfig(ssh: NodeSSH, olsContainer: string): Promise<s
 
 async function writeOlsHttpdConfig(ssh: NodeSSH, olsContainer: string, content: string): Promise<void> {
   const b64 = Buffer.from(content, "utf-8").toString("base64");
+  // Önce geçici dosyaya çöz, başarılıysa üzerine yaz — `base64 -d > conf` doğrudan
+  // yapılırsa çözme hatasında httpd_config.conf BOŞALIP web sunucusu çöküyordu.
+  // (`cat tmp > conf` ile orijinal dosyanın sahipliği/izinleri korunur.)
+  const tmp = `/tmp/coolwp_httpd_config_${Date.now()}.conf`;
   const res = await ssh.execCommand(
-    `echo '${b64}' | docker exec -i -u 0 ${olsContainer} sh -c "base64 -d > ${OLS_HTTPD_CONFIG_PATH}"`
+    `echo '${b64}' | docker exec -i -u 0 ${olsContainer} sh -c "base64 -d > ${tmp} && [ -s ${tmp} ] && cat ${tmp} > ${OLS_HTTPD_CONFIG_PATH}; rc=\\$?; rm -f ${tmp}; exit \\$rc"`
   );
   if (res.code !== 0 && res.code !== null) {
     throw new Error(`OLS httpd_config.conf yazılamadı: ${res.stderr || res.stdout}`);
@@ -618,12 +657,14 @@ async function addOlsVhost(ssh: NodeSSH, olsContainer: string, domain: string): 
     throw new Error(`OLS vhost dizini oluşturma hatası (${domain}): ${mkdirRes.stderr || mkdirRes.stdout}`);
   }
 
-  const config = await readOlsHttpdConfig(ssh, olsContainer);
-  const alreadyMember = new RegExp(`member\\s+${escapeRegExp(domain)}\\s*\\{`).test(config);
-  if (!alreadyMember) {
-    const updated = insertVhTemplateMember(config, domain);
-    await writeOlsHttpdConfig(ssh, olsContainer, updated);
-  }
+  await withOlsConfigLock(async () => {
+    const config = await readOlsHttpdConfig(ssh, olsContainer);
+    const alreadyMember = new RegExp(`member\\s+${escapeRegExp(domain)}\\s*\\{`).test(config);
+    if (!alreadyMember) {
+      const updated = insertVhTemplateMember(config, domain);
+      await writeOlsHttpdConfig(ssh, olsContainer, updated);
+    }
+  });
 
   const restartRes = await ssh.execCommand(`docker exec -u 0 ${olsContainer} /usr/local/lsws/bin/lswsctrl restart`);
   if (restartRes.code !== 0 && restartRes.code !== null) {
@@ -633,10 +674,14 @@ async function addOlsVhost(ssh: NodeSSH, olsContainer: string, domain: string): 
 
 async function removeOlsVhost(ssh: NodeSSH, olsContainer: string, domain: string): Promise<void> {
   try {
-    const config = await readOlsHttpdConfig(ssh, olsContainer);
-    const updated = removeVhTemplateMember(config, domain);
-    if (updated !== config) {
+    const changed = await withOlsConfigLock(async () => {
+      const config = await readOlsHttpdConfig(ssh, olsContainer);
+      const updated = removeVhTemplateMember(config, domain);
+      if (updated === config) return false;
       await writeOlsHttpdConfig(ssh, olsContainer, updated);
+      return true;
+    });
+    if (changed) {
       await ssh.execCommand(`docker exec -u 0 ${olsContainer} /usr/local/lsws/bin/lswsctrl restart`);
     }
   } catch (e) {
@@ -647,6 +692,10 @@ async function removeOlsVhost(ssh: NodeSSH, olsContainer: string, domain: string
 /* ─── Traefik domain routing (Coolify servis label patch veya docker_compose_domains) ── */
 
 export async function addDomainRouting(stack: HostingStackInfo, domain: string): Promise<void> {
+  return withRoutingLock(() => addDomainRoutingImpl(stack, domain));
+}
+
+async function addDomainRoutingImpl(stack: HostingStackInfo, domain: string): Promise<void> {
   const resolved = await ensureResourceType(stack);
 
   if (resolved.resourceType === "application") {
@@ -677,7 +726,7 @@ export async function addDomainRouting(stack: HostingStackInfo, domain: string):
   const olsSvc = compose?.services?.openlitespeed;
   if (!olsSvc) throw new Error("Compose'da openlitespeed servisi bulunamadı");
 
-  const labels: string[] = Array.isArray(olsSvc.labels) ? olsSvc.labels : [];
+  const labels: string[] = labelsToArray(olsSvc.labels);
   const rName = routerName(domain);
 
   if (labels.some((l: string) => l.includes(`routers.${rName}.rule=`))) {
@@ -739,6 +788,10 @@ export async function checkDomainDns(domain: string, expectedIp: string): Promis
 const PMA_TRAEFIK_SERVICE = "coolwp-pma";
 
 export async function setPhpMyAdminDomain(stack: HostingStackInfo, domain: string): Promise<void> {
+  return withRoutingLock(() => setPhpMyAdminDomainImpl(stack, domain));
+}
+
+async function setPhpMyAdminDomainImpl(stack: HostingStackInfo, domain: string): Promise<void> {
   const resolved = await ensureResourceType(stack);
 
   if (resolved.resourceType === "application") {
@@ -759,7 +812,7 @@ export async function setPhpMyAdminDomain(stack: HostingStackInfo, domain: strin
     const pmaSvc = compose?.services?.phpmyadmin;
     if (!pmaSvc) throw new Error("Compose'da phpmyadmin servisi bulunamadı");
 
-    const labels: string[] = (Array.isArray(pmaSvc.labels) ? pmaSvc.labels : []).filter(
+    const labels: string[] = labelsToArray(pmaSvc.labels).filter(
       (l: string) => !l.includes(`routers.${PMA_TRAEFIK_SERVICE}.`) && !l.includes(`services.${PMA_TRAEFIK_SERVICE}.`)
     );
 
@@ -786,6 +839,10 @@ export async function setPhpMyAdminDomain(stack: HostingStackInfo, domain: strin
 }
 
 export async function removeDomainRouting(stack: HostingStackInfo, domain: string): Promise<void> {
+  return withRoutingLock(() => removeDomainRoutingImpl(stack, domain));
+}
+
+async function removeDomainRoutingImpl(stack: HostingStackInfo, domain: string): Promise<void> {
   const resolved = await ensureResourceType(stack);
 
   if (resolved.resourceType === "application") {
@@ -813,7 +870,7 @@ export async function removeDomainRouting(stack: HostingStackInfo, domain: strin
   if (!olsSvc?.labels) return;
 
   const rName = routerName(domain);
-  olsSvc.labels = (olsSvc.labels as string[]).filter((l) => !l.includes(`routers.${rName}.`));
+  olsSvc.labels = labelsToArray(olsSvc.labels).filter((l) => !l.includes(`routers.${rName}.`));
 
   const newYaml = YAML.dump(compose, { indent: 2 });
   await coolifyFetch(`/services/${serviceUuid}`, {
@@ -828,6 +885,14 @@ export async function removeDomainRouting(stack: HostingStackInfo, domain: strin
  * (iki ayrı çağrı yerine, container'lar sadece bir kez yeniden oluşturulur).
  */
 export async function replaceDomainRouting(
+  stack: HostingStackInfo,
+  oldDomain: string,
+  newDomain: string
+): Promise<void> {
+  return withRoutingLock(() => replaceDomainRoutingImpl(stack, oldDomain, newDomain));
+}
+
+async function replaceDomainRoutingImpl(
   stack: HostingStackInfo,
   oldDomain: string,
   newDomain: string
@@ -862,7 +927,7 @@ export async function replaceDomainRouting(
 
   const oldName = routerName(oldDomain);
   const newName = routerName(newDomain);
-  let labels: string[] = (Array.isArray(olsSvc.labels) ? olsSvc.labels : []).filter(
+  let labels: string[] = labelsToArray(olsSvc.labels).filter(
     (l: string) => !l.includes(`routers.${oldName}.`)
   );
   if (!labels.some((l) => l.includes(`routers.${newName}.rule=`))) {
@@ -918,12 +983,14 @@ export async function changeSiteDomainInSharedStack(
     await log(`Dosyalar taşındı: /var/www/vhosts/${newDomain}`);
 
     // 2. OLS vhost: eski member'ı sil + yenisini ekle (tek yazma, tek restart)
-    let config = await readOlsHttpdConfig(ssh, olsContainer);
-    config = removeVhTemplateMember(config, oldDomain);
-    if (!new RegExp(`member\\s+${escapeRegExp(newDomain)}\\s*\\{`).test(config)) {
-      config = insertVhTemplateMember(config, newDomain);
-    }
-    await writeOlsHttpdConfig(ssh, olsContainer, config);
+    await withOlsConfigLock(async () => {
+      let config = await readOlsHttpdConfig(ssh, olsContainer);
+      config = removeVhTemplateMember(config, oldDomain);
+      if (!new RegExp(`member\\s+${escapeRegExp(newDomain)}\\s*\\{`).test(config)) {
+        config = insertVhTemplateMember(config, newDomain);
+      }
+      await writeOlsHttpdConfig(ssh, olsContainer, config);
+    });
     const restartRes = await ssh.execCommand(`docker exec -u 0 ${olsContainer} /usr/local/lsws/bin/lswsctrl restart`);
     if (restartRes.code !== 0 && restartRes.code !== null) {
       throw new Error(`OLS yeniden başlatılamadı: ${restartRes.stderr || restartRes.stdout}`);
@@ -937,8 +1004,13 @@ export async function changeSiteDomainInSharedStack(
     const replacements: Array<[string, string]> = [
       [`https://${oldDomain}`, `https://${newDomain}`],
       [`http://${oldDomain}`, `https://${newDomain}`],
-      [oldDomain, newDomain],
     ];
+    // Yeni domain eskisini İÇERİYORSA (ör. site.com → www.site.com) çıplak
+    // domain değişimi, önceki adımlarda yazılan yeni URL'leri tekrar eşleyip
+    // "www.www.site.com" gibi bozuk değerler üretir — bu durumda atlanır.
+    if (!newDomain.includes(oldDomain)) {
+      replacements.push([oldDomain, newDomain]);
+    }
     for (const [from, to] of replacements) {
       const sr = await runWpCliOnContainer(ssh, olsContainer, docRoot, [
         "search-replace", from, to, "--all-tables", "--skip-columns=guid", "--report-changed-only",
@@ -994,20 +1066,22 @@ export async function provisionFreshSiteInSharedStack(
     const wpPass = cfg.mysqlPassword || process.env.SHARED_MYSQL_PASSWORD || "";
     const docRoot = olsDocRoot(domain);
 
-    await runWpCliOnContainer(ssh, olsContainer, docRoot, ["core", "download", "--force"]);
+    // Kritik kurulum adımlarının sonucu kontrol ediliyor — önceden WP-CLI hata
+    // verse bile akış "başarılı" diye devam edip bozuk bir site kaydı bırakıyordu.
+    assertWpCliOk(await runWpCliOnContainer(ssh, olsContainer, docRoot, ["core", "download", "--force"]), "WordPress core indirme");
     await log("WordPress core indirildi");
-    await runWpCliOnContainer(ssh, olsContainer, docRoot, [
+    assertWpCliOk(await runWpCliOnContainer(ssh, olsContainer, docRoot, [
       "config", "create",
       `--dbname=${dbName}`, `--dbuser=${wpUser}`, `--dbpass=${wpPass}`, `--dbhost=${MYSQL_SERVICE_NAME}`,
       "--force",
-    ]);
+    ]), "wp-config.php oluşturma");
     await log("wp-config.php oluşturuldu");
-    await runWpCliOnContainer(ssh, olsContainer, docRoot, [
+    assertWpCliOk(await runWpCliOnContainer(ssh, olsContainer, docRoot, [
       "core", "install",
       `--url=https://${domain}`, `--title=${domain}`,
       `--admin_user=${wpAdminUser}`, `--admin_password=${wpAdminPassword}`, `--admin_email=${wpAdminEmail}`,
       "--skip-email",
-    ]);
+    ]), "WordPress kurulumu");
     await log("WordPress kurulumu tamamlandı");
 
     // OLS'de pretty permalink'lerin (/%postname%/) çalışması için:
@@ -1054,31 +1128,38 @@ async function importIntoSharedStack(
     await log(`OpenLiteSpeed vhost oluşturuldu: ${domain}`);
     const docRoot = olsDocRoot(domain);
 
-    await runWpCliOnContainer(ssh, olsContainer, docRoot, ["core", "download", "--force"]);
+    assertWpCliOk(await runWpCliOnContainer(ssh, olsContainer, docRoot, ["core", "download", "--force"]), "WordPress core indirme");
     await log("WordPress core dosyaları indirildi");
 
     const remoteTar = `/tmp/coolwp_shared_${Date.now()}.tar.gz`;
-    await log("wp-content arşivi sunucuya yükleniyor...");
-    await sftpPutWithTimeout(ssh, filesDumpPath, remoteTar, EXPORT_TIMEOUT_MS, "wp-content yükleme",
-      (pct) => log(`Yükleme ilerlemesi: %${pct}`));
-    await ssh.execCommand(`docker cp '${remoteTar}' ${olsContainer}:/tmp/wpcontent.tar.gz`);
-    const extract = await ssh.execCommand(
-      `docker exec -u 0 ${olsContainer} sh -lc "tar -xzf /tmp/wpcontent.tar.gz -C ${docRoot} --overwrite && rm -f /tmp/wpcontent.tar.gz && chown -R www-data:www-data ${docRoot} && find ${docRoot} -type d -exec chmod 755 {} + && find ${docRoot} -type f -exec chmod 644 {} +"`
-    );
-    if (extract.code !== 0 && extract.code !== null) {
-      throw new Error(`wp-content içe aktarma hatası: ${extract.stderr || extract.stdout}`);
+    try {
+      await log("wp-content arşivi sunucuya yükleniyor...");
+      await sftpPutWithTimeout(ssh, filesDumpPath, remoteTar, EXPORT_TIMEOUT_MS, "wp-content yükleme",
+        (pct) => log(`Yükleme ilerlemesi: %${pct}`));
+      const cp = await ssh.execCommand(`docker cp '${remoteTar}' ${olsContainer}:/tmp/wpcontent.tar.gz`);
+      if (cp.code !== 0 && cp.code !== null) {
+        throw new Error(`wp-content container'a kopyalanamadı: ${cp.stderr || cp.stdout}`);
+      }
+      const extract = await ssh.execCommand(
+        `docker exec -u 0 ${olsContainer} sh -lc "tar -xzf /tmp/wpcontent.tar.gz -C ${docRoot} --overwrite && rm -f /tmp/wpcontent.tar.gz && chown -R www-data:www-data ${docRoot} && find ${docRoot} -type d -exec chmod 755 {} + && find ${docRoot} -type f -exec chmod 644 {} +"`
+      );
+      if (extract.code !== 0 && extract.code !== null) {
+        throw new Error(`wp-content içe aktarma hatası: ${extract.stderr || extract.stdout}`);
+      }
+    } finally {
+      // Hata durumunda da sunucudaki geçici arşiv silinsin (önceden sızıyordu)
+      await ssh.execCommand(`rm -f '${remoteTar}'`).catch(() => {});
     }
-    await ssh.execCommand(`rm -f '${remoteTar}'`).catch(() => {});
     await log("wp-content dosyaları içe aktarıldı, izinler düzeltildi");
 
     const cfg = await getConfig();
     const wpUser = cfg.mysqlUser || process.env.SHARED_MYSQL_USER || "mariadwp";
     const wpPass = cfg.mysqlPassword || process.env.SHARED_MYSQL_PASSWORD || "";
-    await runWpCliOnContainer(ssh, olsContainer, docRoot, [
+    assertWpCliOk(await runWpCliOnContainer(ssh, olsContainer, docRoot, [
       "config", "create",
       `--dbname=${dbName}`, `--dbuser=${wpUser}`, `--dbpass=${wpPass}`, `--dbhost=${MYSQL_SERVICE_NAME}`,
       `--dbprefix=${tablePrefix}`, "--force",
-    ]);
+    ]), "wp-config.php oluşturma");
     await log("wp-config.php oluşturuldu");
 
     if (beforeRouting) await beforeRouting();

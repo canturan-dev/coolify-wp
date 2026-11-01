@@ -42,12 +42,16 @@ export async function requireAuth(): Promise<AuthContext> {
     .from(user)
     .where(eq(user.id, session.user.id))
     .limit(1);
+  // Kullanıcı silinmiş ama session (cookie cache) hâlâ geçerli → yetki verme.
+  // Önceden rol "operator"a düşüyordu; silinen kullanıcı yazma yetkisini koruyordu.
+  if (!row) throw new HttpError(401, "Yetkisiz");
 
   return {
     userId: session.user.id,
-    email: row?.email ?? session.user.email,
-    role: (row?.role as Role) ?? "operator",
-    ipAddress: hdrs.get("x-forwarded-for") ?? hdrs.get("x-real-ip") ?? null,
+    email: row.email,
+    role: row.role as Role,
+    // x-forwarded-for "istemci, proxy1, proxy2" listesi olabilir — ilk değer istemci IP'si
+    ipAddress: hdrs.get("x-forwarded-for")?.split(",")[0]?.trim() || hdrs.get("x-real-ip") || null,
   };
 }
 

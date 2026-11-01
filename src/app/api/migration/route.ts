@@ -12,9 +12,13 @@ import { logActivity } from "@/lib/activity";
 
 // ─── Concurrency Limiter ──────────────────────────────────────────────────────
 // Aynı anda en fazla MAX_CONCURRENT migrasyon çalışır; kalanlar sırada bekler.
-const MAX_CONCURRENT = Number(process.env.MIGRATION_CONCURRENCY ?? "3");
+// Geçersiz env değeri (NaN/0) olursa `running < NaN` hep false → tüm işler sonsuza dek kuyrukta kalıyordu
+const MAX_CONCURRENT_RAW = Number(process.env.MIGRATION_CONCURRENCY ?? "3");
+const MAX_CONCURRENT = Number.isFinite(MAX_CONCURRENT_RAW) && MAX_CONCURRENT_RAW >= 1 ? MAX_CONCURRENT_RAW : 3;
 let running = 0;
 const queue: Array<() => void> = [];
+// Bu süreçte kuyrukta bekleyen/çalışan job'lar — stale temizliği bunlara dokunmamalı
+const activeJobIds = new Set<string>();
 
 function acquireSlot(): Promise<void> {
   return new Promise((resolve) => {
@@ -37,24 +41,29 @@ function releaseSlot(): void {
 }
 
 async function runMigrationQueued(params: Parameters<typeof runMigration>[0]): Promise<void> {
-  // pending → queued olarak işaretle
-  await db
-    .update(migrationJob)
-    .set({ status: "queued" })
-    .where(eq(migrationJob.id, params.jobId));
-
-  await acquireSlot();
-
-  // slot alındı → tekrar pending'e çek (adım göstergesi için)
-  await db
-    .update(migrationJob)
-    .set({ status: "pending" })
-    .where(eq(migrationJob.id, params.jobId));
-
+  activeJobIds.add(params.jobId);
   try {
-    await runMigration(params);
+    // pending → queued olarak işaretle
+    await db
+      .update(migrationJob)
+      .set({ status: "queued" })
+      .where(eq(migrationJob.id, params.jobId));
+
+    await acquireSlot();
+
+    try {
+      // slot alındı → tekrar pending'e çek (adım göstergesi için)
+      await db
+        .update(migrationJob)
+        .set({ status: "pending" })
+        .where(eq(migrationJob.id, params.jobId));
+
+      await runMigration(params);
+    } finally {
+      releaseSlot();
+    }
   } finally {
-    releaseSlot();
+    activeJobIds.delete(params.jobId);
   }
 }
 
@@ -107,6 +116,8 @@ export async function POST(request: Request) {
 
       const jobs: Array<{ domain: string; jobId: string }> = [];
 
+      // Önce TÜM siteleri doğrula — önceden döngü içinde doğrulandığı için geçersiz
+      // bir domain, ondan önceki siteler zaten başlatılmışken 400 döndürüyordu.
       for (const site of sites) {
         // Plesk'ten gelen domain de normalize edilir (www farkı, büyük harf vb.)
         try {
@@ -114,6 +125,13 @@ export async function POST(request: Request) {
         } catch {
           return NextResponse.json({ error: `Geçersiz domain: ${site.domain}` }, { status: 400 });
         }
+        // path, uzak sunucuda tek tırnak içinde shell komutlarına (tar -C '...', cat '...') giriyor
+        if (typeof site.path !== "string" || !site.path.startsWith("/") || /['\n\r\0]/.test(site.path)) {
+          return NextResponse.json({ error: `Geçersiz site yolu: ${site.domain}` }, { status: 400 });
+        }
+      }
+
+      for (const site of sites) {
         const jobId = crypto.randomUUID();
         const now = new Date();
 
@@ -162,7 +180,8 @@ export async function GET(request: Request) {
 
   if (jobId) {
     const [job] = await db.select().from(migrationJob).where(eq(migrationJob.id, jobId));
-    return NextResponse.json(job ?? { error: "Job bulunamadı" });
+    if (!job) return NextResponse.json({ error: "Job bulunamadı" }, { status: 404 });
+    return NextResponse.json(job);
   }
 
   const jobs = await db.select().from(migrationJob).orderBy(desc(migrationJob.createdAt));
@@ -223,6 +242,9 @@ async function markStaleJobsAsFailed() {
 
   const stale = jobs.filter((job) => {
     if (job.status === "completed" || job.status === "failed") return false;
+    // Bu süreçte hâlâ kuyrukta/çalışıyor → yarıda kalmamış; createdAt'e göre 15 dk
+    // kuralı büyük sitelerde ve kuyrukta bekleyen işlerde canlı job'ları "failed" yapıyordu.
+    if (activeJobIds.has(job.id)) return false;
     const createdAtMs = job.createdAt ? new Date(job.createdAt).getTime() : 0;
     return createdAtMs > 0 && now - createdAtMs > STALE_MS;
   });

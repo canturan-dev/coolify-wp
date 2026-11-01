@@ -6,6 +6,7 @@ import { desc, eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { requireAuth, requirePermission, HttpError, type Role } from "@/lib/rbac";
 import { logActivity } from "@/lib/activity";
+import { auth } from "@/lib/auth";
 
 export async function GET() {
   try {
@@ -40,24 +41,26 @@ export async function POST(req: Request) {
     throw e;
   }
 
-  const { name, email, password, role } = await req.json() as {
+  const { name, email, password, role } = await req.json().catch(() => ({})) as {
     name: string; email: string; password: string; role?: Role;
   };
 
-  if (!name || !email || !password || password.length < 8) {
+  if (!name || !email || typeof password !== "string" || password.length < 8) {
     return NextResponse.json({ error: "Geçersiz veri. Şifre en az 8 karakter olmalı." }, { status: 400 });
   }
   const newRole: Role = role === "admin" || role === "viewer" ? role : "operator";
 
   try {
-    const appUrl = process.env.BETTER_AUTH_URL ?? "http://localhost:3000";
-    const res = await fetch(`${appUrl}/api/auth/sign-up/email`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ name, email, password }),
-    });
-    const data = await res.json() as { user?: { id: string }; error?: string };
-    if (!res.ok) throw new Error(data.error ?? "Kullanıcı oluşturulamadı");
+    // Sunucu içi çağrı: önceden BETTER_AUTH_URL'e HTTP fetch yapılıyordu — container
+    // içinden public URL'e erişilemediğinde başarısız oluyor, better-auth'un hata
+    // gövdesi ise `message` alanında döndüğü için (`error` değil) gerçek hata
+    // mesajı da kayboluyordu.
+    let data: { user?: { id: string } };
+    try {
+      data = await auth.api.signUpEmail({ body: { name, email, password } });
+    } catch (err) {
+      return NextResponse.json({ error: err instanceof Error ? err.message : "Kullanıcı oluşturulamadı" }, { status: 400 });
+    }
 
     // Rol'ü ayarla (varsayılan "operator" — admin farklı bir rol istediyse override)
     if (data.user?.id && newRole !== "operator") {

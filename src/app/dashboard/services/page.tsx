@@ -54,7 +54,7 @@ export default function ServicesPage() {
     }
   }, []);
 
-  useEffect(() => { fetchServices(); }, [fetchServices]);
+  useEffect(() => { queueMicrotask(() => fetchServices()); }, [fetchServices]);
 
   async function handleRestart(svc: ServiceInfo) {
     setConfirmTarget(null);
@@ -149,8 +149,10 @@ export default function ServicesPage() {
                         type="button"
                         className="text-zinc-600 hover:text-zinc-300 transition-colors"
                         onClick={() => {
-                          navigator.clipboard.writeText(svc.container);
-                          toast.success("Container ID kopyalandı");
+                          navigator.clipboard.writeText(svc.container).then(
+                            () => toast.success("Container ID kopyalandı"),
+                            () => toast.error("Kopyalanamadı"),
+                          );
                         }}
                         data-testid={`copy-container-id-${svc.key}`}
                       />

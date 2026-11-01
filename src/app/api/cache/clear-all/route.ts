@@ -8,7 +8,7 @@ import { requireAuth, requirePermission, HttpError } from "@/lib/rbac";
 import { logActivity } from "@/lib/activity";
 
 /** POST /api/cache/clear-all — tüm sitelerin önbelleğini temizler */
-export async function POST(_req: Request) {
+export async function POST() {
   let ctx;
   try {
     ctx = await requireAuth();

@@ -3,7 +3,7 @@ export const dynamic = "force-dynamic";
 import { db } from "@/lib/db";
 import { backup } from "@/lib/db/schema";
 import { runRestore } from "@/lib/restore-engine";
-import { eq } from "drizzle-orm";
+import { and, eq, isNull, ne, or } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { requireAuth, requirePermission, HttpError } from "@/lib/rbac";
 import { logActivity } from "@/lib/activity";
@@ -29,6 +29,16 @@ export async function POST(_req: Request, { params }: Ctx) {
   if (!rec.gdriveFileId && !rec.filePath)
     return NextResponse.json({ error: "Bu yedeğin dosyası ne Drive'da ne lokalde bulunuyor" }, { status: 400 });
   if (rec.restoreStatus === "running")
+    return NextResponse.json({ error: "Bu yedek zaten geri yükleniyor" }, { status: 409 });
+
+  // "running" durumunu ATOMİK olarak al — runRestore bunu arka planda (gecikmeli)
+  // set ettiği için çift tıklama / eşzamanlı istekte iki restore aynı anda başlıyordu.
+  const claimed = await db
+    .update(backup)
+    .set({ restoreStatus: "running", restoreLog: "", restoreCompletedAt: null })
+    .where(and(eq(backup.id, id), or(isNull(backup.restoreStatus), ne(backup.restoreStatus, "running"))))
+    .returning({ id: backup.id });
+  if (claimed.length === 0)
     return NextResponse.json({ error: "Bu yedek zaten geri yükleniyor" }, { status: 409 });
 
   runRestore(id).catch(console.error);

@@ -10,12 +10,22 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { requireAuth, requirePermission, HttpError } from "@/lib/rbac";
 import { logActivity } from "@/lib/activity";
+import { getConfig } from "@/lib/config";
 
 type Ctx = { params: Promise<{ id: string }> };
 
-const REDIS_HOST = process.env.SHARED_REDIS_HOST ?? "";
-const REDIS_PORT = process.env.SHARED_REDIS_PORT ?? "6379";
-const REDIS_PASS = process.env.SHARED_REDIS_PASSWORD ?? "";
+// Redis bilgileri Ayarlar sayfasından DB'ye (app_settings) kaydedilebiliyor —
+// önceden SADECE env okunuyordu, DB'den yapılandırılmış kurulumlarda "enable"
+// her zaman "SHARED_REDIS_HOST tanımlı değil" hatası veriyordu (repair-db'deki
+// Faz 27 hatasının aynısı). getConfig() DB → env fallback yapar.
+async function getRedisConfig() {
+  const cfg = await getConfig();
+  return {
+    REDIS_HOST: cfg.redisHost || "",
+    REDIS_PORT: cfg.redisPort || "6379",
+    REDIS_PASS: cfg.redisPassword || "",
+  };
+}
 
 async function getSite(id: string) {
   const [site] = await db.select().from(wpSite).where(eq(wpSite.id, id));
@@ -58,7 +68,7 @@ export async function GET(_req: Request, { params }: Ctx) {
     redisConnected,
     redisReachable: redisConnected,
     redisStatusDetail,
-    redisConfigured: !!REDIS_HOST,
+    redisConfigured: !!(await getRedisConfig()).REDIS_HOST,
   });
 }
 
@@ -90,6 +100,7 @@ export async function POST(req: Request, { params }: Ctx) {
   const log = (msg: string) => { logs.push(msg); console.log(`[Cache][${site.domain}] ${msg}`); };
 
   if (action === "enable") {
+    const { REDIS_HOST, REDIS_PORT, REDIS_PASS } = await getRedisConfig();
     if (!REDIS_HOST) {
       return NextResponse.json({ error: "SHARED_REDIS_HOST env var tanımlı değil" }, { status: 500 });
     }

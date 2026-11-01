@@ -45,7 +45,7 @@ export function UserSettings({ currentUserId, isAdmin }: { currentUserId: string
     }
   }, []);
 
-  useEffect(() => { fetchUsers(); }, [fetchUsers]);
+  useEffect(() => { queueMicrotask(fetchUsers); }, [fetchUsers]);
 
   async function createUser() {
     if (!form.name || !form.email || form.password.length < 8) {
@@ -242,7 +242,7 @@ export function UserSettings({ currentUserId, isAdmin }: { currentUserId: string
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setPwUserId(null)} className="border-white/10 bg-transparent">İptal</Button>
-            <Button onClick={resetPassword} className="bg-primary hover:bg-primary/90" data-testid="reset-password-submit">Değiştir</Button>
+            <Button onClick={resetPassword} disabled={busy === pwUserId} className="bg-primary hover:bg-primary/90" data-testid="reset-password-submit">Değiştir</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

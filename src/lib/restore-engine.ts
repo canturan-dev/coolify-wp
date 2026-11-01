@@ -60,10 +60,20 @@ export async function runRestore(backupId: string): Promise<void> {
       const ext = rec.type === "database" ? ".sql" : ".tar.gz";
       const archivePath = path.join(tempDir, `backup${ext}`);
 
+      // Lokal kopya önce denenir; dosya diskte yoksa (silinmiş/volume dışı) ve
+      // Drive kopyası varsa Drive'a düşülür — önceden doğrudan hata veriyordu.
+      let localOk = false;
       if (rec.filePath) {
         await safeLog("Lokal yedek dosyası kopyalanıyor...");
-        await fs.copyFile(rec.filePath, archivePath);
-      } else {
+        try {
+          await fs.copyFile(rec.filePath, archivePath);
+          localOk = true;
+        } catch (e) {
+          if (!rec.gdriveFileId) throw e;
+          await safeLog(`Lokal yedek dosyası okunamadı (${e instanceof Error ? e.message : String(e)}), Google Drive kopyası kullanılacak`);
+        }
+      }
+      if (!localOk) {
         await safeLog("Google Drive'dan yedek indiriliyor...");
         // Faz 28 — önceden tüm dosya önce belleğe (Buffer) alınıp SONRA diske
         // yazılıyordu; hem RAM baskısı yaratıyordu hem de indirme sırasında

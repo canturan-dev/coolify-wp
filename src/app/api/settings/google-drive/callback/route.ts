@@ -4,6 +4,7 @@ import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { appSettings } from "@/lib/db/schema";
 import { eq } from "drizzle-orm";
+import { requireAuth, requirePermission, HttpError } from "@/lib/rbac";
 
 /** Google OAuth callback — state (CSRF) doğrular, code'u token'a çevirir, refresh_token'ı kaydeder */
 export async function GET(req: Request) {
@@ -15,8 +16,20 @@ export async function GET(req: Request) {
   const appUrl = process.env.BETTER_AUTH_URL ?? "http://localhost:3000";
   const redirectUri = `${appUrl}/api/settings/google-drive/callback`;
 
+  // Callback de oturum + admin gerektirir: state tek başına kullanıcıya/oturuma
+  // bağlı olmadığı için, aksi halde Drive hesabını (tüm yedeklerin hedefi) admin
+  // olmayan biri de değiştirebilirdi.
+  try {
+    requirePermission(await requireAuth(), "settings.write");
+  } catch (e) {
+    if (e instanceof HttpError) {
+      return NextResponse.redirect(`${appUrl}/dashboard/settings?drive_error=unauthorized`);
+    }
+    throw e;
+  }
+
   if (error || !code) {
-    return NextResponse.redirect(`${appUrl}/dashboard/settings?drive_error=${error ?? "no_code"}`);
+    return NextResponse.redirect(`${appUrl}/dashboard/settings?drive_error=${encodeURIComponent(error ?? "no_code")}`);
   }
 
   // ── CSRF state doğrulaması ─────────────────────────────────────────────────

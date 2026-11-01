@@ -1,16 +1,19 @@
 export const dynamic = 'force-dynamic';
 
-import { auth } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { siteMonitor, wpSite } from "@/lib/db/schema";
 import { checkAllSites } from "@/lib/site-monitor";
-import { eq, desc } from "drizzle-orm";
-import { headers } from "next/headers";
+import { and, eq, desc, gte } from "drizzle-orm";
 import { NextResponse } from "next/server";
+import { requireAuth, requirePermission, HttpError } from "@/lib/rbac";
 
 export async function GET(req: Request) {
-  const session = await auth.api.getSession({ headers: await headers() });
-  if (!session) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  try {
+    requirePermission(await requireAuth(), "read");
+  } catch (e) {
+    if (e instanceof HttpError) return NextResponse.json({ error: e.message }, { status: e.status });
+    throw e;
+  }
 
   const { searchParams } = new URL(req.url);
   const siteId = searchParams.get("siteId");
@@ -21,7 +24,7 @@ export async function GET(req: Request) {
     const data = await db
       .select()
       .from(siteMonitor)
-      .where(eq(siteMonitor.siteId, siteId))
+      .where(and(eq(siteMonitor.siteId, siteId), gte(siteMonitor.checkedAt, since)))
       .orderBy(desc(siteMonitor.checkedAt))
       .limit(288); // 24 saat × 12 kontrol/saat = 288
     return NextResponse.json(data);
@@ -34,9 +37,10 @@ export async function GET(req: Request) {
 
   if (allSites.length === 0) return NextResponse.json([]);
 
-  // Monitor kayıtları (en güncel)
+  // Site başına EN GÜNCEL kayıt (DISTINCT ON). Önceden tüm sitelerden yalnızca son
+  // 500 kayıt çekiliyordu; site sayısı arttıkça bazı siteler "unknown" görünüyordu.
   const monitorRows = await db
-    .select({
+    .selectDistinctOn([siteMonitor.siteId], {
       siteId: siteMonitor.siteId,
       status: siteMonitor.status,
       responseTimeMs: siteMonitor.responseTimeMs,
@@ -44,14 +48,9 @@ export async function GET(req: Request) {
       checkedAt: siteMonitor.checkedAt,
     })
     .from(siteMonitor)
-    .orderBy(desc(siteMonitor.checkedAt))
-    .limit(500);
+    .orderBy(siteMonitor.siteId, desc(siteMonitor.checkedAt));
 
-  // Site başına son kaydı al
-  const monitorMap = new Map<string, typeof monitorRows[number]>();
-  for (const row of monitorRows) {
-    if (!monitorMap.has(row.siteId)) monitorMap.set(row.siteId, row);
-  }
+  const monitorMap = new Map(monitorRows.map((row) => [row.siteId, row]));
 
   // Her siteyi monitor verisiyle birleştir (kayıt yoksa unknown)
   const result = allSites.map((site) => {
@@ -71,8 +70,12 @@ export async function GET(req: Request) {
 }
 
 export async function POST() {
-  const session = await auth.api.getSession({ headers: await headers() });
-  if (!session) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  try {
+    requirePermission(await requireAuth(), "monitor.write");
+  } catch (e) {
+    if (e instanceof HttpError) return NextResponse.json({ error: e.message }, { status: e.status });
+    throw e;
+  }
 
   // Manuel tetikleme
   checkAllSites().catch(console.error);

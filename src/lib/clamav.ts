@@ -250,9 +250,14 @@ async function scanSiteDatabase(
       if (autoClean) {
         const setClause = t.columns.map((c) => `${c} = REGEXP_REPLACE(${c}, %s, '')`).join(", ");
         const cleanPlaceholders = [...t.columns.map(() => "$p"), ...t.columns.map(() => "$p")].join(", ");
+        // PHP serialize() edilmiş option değerlerinde (a:/O:/s:...) metin silmek
+        // string uzunluk önekini (s:NN:) bozar → WP unserialize edemez ve option
+        // (ör. tüm widget'lar) tamamen kaybolur. Bu satırlar yerinde temizlenmez,
+        // sadece raporlanır.
+        const serializedGuard = t.key === "options" ? ` AND option_value NOT REGEXP '^[aOsCbid]:[0-9]*[:;]'` : "";
         const cleanPhp =
           `global $wpdb; $p=${p}; ` +
-          `echo (int)$wpdb->query($wpdb->prepare("UPDATE {$wpdb->${t.key}} SET ${setClause} WHERE ${whereClause}", ${cleanPlaceholders}));`;
+          `echo (int)$wpdb->query($wpdb->prepare("UPDATE {$wpdb->${t.key}} SET ${setClause} WHERE (${whereClause})${serializedGuard}", ${cleanPlaceholders}));`;
         const cleanRes = await runEval(cleanPhp).catch((e) => ({ code: 1, stdout: "", stderr: String(e) }));
         if (cleanRes.code === 0) {
           action = "cleaned";

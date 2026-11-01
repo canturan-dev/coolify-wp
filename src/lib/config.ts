@@ -75,8 +75,11 @@ export async function getConfig(): Promise<AppConfig> {
   const rows = await db.select().from(appSettings);
   const dbMap = new Map(rows.map((r) => [r.key, r.value]));
 
+  // `||` (``??`` değil): Ayarlar formu tüm alanları kaydettiği için DB'de BOŞ
+  // string ("") olarak duran bir alan env değerini ezip yapılandırmayı
+  // siliyordu — boş DB değeri "ayarlanmamış" sayılır, env'e düşülür.
   const get = (key: keyof AppConfig): string =>
-    dbMap.get(`config_${key}`) ?? process.env[ENV_MAP[key]] ?? "";
+    dbMap.get(`config_${key}`) || process.env[ENV_MAP[key]] || "";
 
   return Object.fromEntries(
     CONFIG_KEYS.map((k) => [k, get(k)])

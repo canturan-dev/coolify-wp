@@ -158,7 +158,7 @@ export default function SiteDetailPage() {
     finally { setLoadingDb(false); }
   }, [id]);
 
-  useEffect(() => { fetchInfo(); fetchPlugins(); }, [fetchInfo, fetchPlugins]);
+  useEffect(() => { queueMicrotask(() => { fetchInfo(); fetchPlugins(); }); }, [fetchInfo, fetchPlugins]);
 
   // Deep-link: sayfa doğrudan ?tab=... ile açıldıysa o sekmenin verisini de çek
   // (Faz 27'de sadece "plugins" mount'ta çekiliyordu, URL'den gelen sekme boş kalıyordu).
@@ -183,12 +183,14 @@ export default function SiteDetailPage() {
       if (!res.ok) throw new Error((await res.json()).error);
       toast.success(action === "activate" ? "Eklenti aktif edildi" : action === "deactivate" ? "Eklenti devre dışı bırakıldı" : "Eklenti güncellendi");
       fetchPlugins();
+      // Güncelleme sayacı/sekmesi eski kalmasın (yüklendiyse yenile)
+      if (action === "update" && updates) fetchUpdates();
     } catch (e) { toast.error(e instanceof Error ? e.message : "İşlem başarısız"); }
     finally { setActionLoading(null); }
   }
 
   async function installPlugin() {
-    if (!installSlug.trim()) return;
+    if (!installSlug.trim() || actionLoading === "install-plugin") return;
     setActionLoading("install-plugin");
     try {
       const res = await fetch(`/api/sites/${id}/plugins`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ slug: installSlug.trim() }) });
@@ -220,6 +222,7 @@ export default function SiteDetailPage() {
       if (!res.ok) throw new Error((await res.json()).error);
       toast.success(action === "activate" ? "Tema aktif edildi" : "Tema güncellendi");
       fetchThemes();
+      if (action === "update" && updates) fetchUpdates();
     } catch (e) { toast.error(e instanceof Error ? e.message : "İşlem başarısız"); }
     finally { setActionLoading(null); }
   }
@@ -1015,7 +1018,7 @@ export default function SiteDetailPage() {
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel className="border-white/10 text-zinc-400 hover:text-white hover:bg-white/5 bg-transparent">İptal</AlertDialogCancel>
-            <AlertDialogAction onClick={deleteItem} className="bg-red-600 hover:bg-red-700 text-white" data-testid="confirm-delete-btn">
+            <AlertDialogAction onClick={deleteItem} disabled={!!actionLoading} className="bg-red-600 hover:bg-red-700 text-white" data-testid="confirm-delete-btn">
               {actionLoading && <Loader2 className="h-3.5 w-3.5 animate-spin mr-1.5" />}Sil
             </AlertDialogAction>
           </AlertDialogFooter>
@@ -1048,7 +1051,7 @@ function SslTab({ siteId }: { siteId: string }) {
     }
   }, [siteId]);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => { queueMicrotask(load); }, [load]);
 
   // DNS sonradan eklenen sitelerde Let's Encrypt ilk denemede DNS henüz
   // yayılmadığı için başarısız olur ve Traefik otomatik tekrar denemez —
@@ -1085,7 +1088,7 @@ function SslTab({ siteId }: { siteId: string }) {
               <p className="text-sm font-medium text-red-300">SSL bilgisi alınamadı</p>
               <p className="text-[11px] text-zinc-500 mt-0.5">{data?.error ?? "Domain HTTPS'te değil"}</p>
               <p className="text-[11px] text-zinc-600 mt-1.5">
-                Sonradan DNS eklediyseniz: Let's Encrypt sertifikası ilk site oluşturulduğunda DNS henüz
+                Sonradan DNS eklediyseniz: Let&apos;s Encrypt sertifikası ilk site oluşturulduğunda DNS henüz
                 yayılmamışsa alınamaz. DNS&apos;in artık doğru sunucuya işaret ettiğinden eminseniz aşağıdaki
                 butonla yeniden deneyebilirsiniz.
               </p>
@@ -1187,7 +1190,7 @@ function DomainTab({ siteId }: { siteId: string }) {
     }
   }, [siteId]);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => { queueMicrotask(load); }, [load]);
 
   async function recheck() {
     setChecking(true);

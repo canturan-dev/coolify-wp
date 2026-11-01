@@ -21,7 +21,10 @@ export async function GET(req: Request, { params }: Ctx) {
   }
 
   const { fileId } = await params;
-  const name = new URL(req.url).searchParams.get("name") ?? `${fileId}.bin`;
+  // İstemciden gelen ad doğrudan Content-Disposition'a yazılıyordu — tırnak/CRLF
+  // ile header bozulması/enjeksiyonu (ve CRLF'de Headers hatası → 500) mümkündü.
+  const rawName = new URL(req.url).searchParams.get("name") || `${fileId}.bin`;
+  const name = rawName.replace(/[\x00-\x1f\x7f"\\/]/g, "_").slice(0, 200);
 
   let buf: Buffer;
   try {
@@ -36,7 +39,7 @@ export async function GET(req: Request, { params }: Ctx) {
   return new NextResponse(new Uint8Array(buf), {
     headers: {
       "Content-Type": "application/octet-stream",
-      "Content-Disposition": `attachment; filename="${name}"`,
+      "Content-Disposition": `attachment; filename="${name.replace(/[^\x20-\x7e]/g, "_")}"; filename*=UTF-8''${encodeURIComponent(name)}`,
       "Content-Length": String(buf.length),
     },
   });

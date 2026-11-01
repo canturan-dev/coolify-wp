@@ -221,11 +221,20 @@ export default function MigrationPage() {
   }, []);
 
   const pollJobs = useCallback(async () => {
-    if (!jobs.some((j) => j.status !== "completed" && j.status !== "failed")) return;
-    const updated = await Promise.all(
-      jobs.map((j) => fetch(`/api/migration?jobId=${j.id}`).then((r) => r.json()))
-    );
-    setJobs(updated as MigrationJob[]);
+    const active = jobs.filter((j) => j.status !== "completed" && j.status !== "failed");
+    if (active.length === 0) return;
+    try {
+      const updated = await Promise.all(
+        active.map((j) => fetch(`/api/migration?jobId=${j.id}`).then((r) => (r.ok ? r.json() : null)))
+      );
+      // Yalnızca geçerli job kayıtlarını id ile birleştir — istek sürerken eklenen
+      // (yeni başlatılan) veya temizlenen job'lar eski yanıtla ezilmesin.
+      const byId = new Map<string, MigrationJob>();
+      for (const u of updated as Array<MigrationJob | { error?: string } | null>) {
+        if (u && "id" in u && u.id) byId.set(u.id, u);
+      }
+      setJobs((prev) => prev.map((j) => byId.get(j.id) ?? j));
+    } catch { /* geçici ağ hatası — bir sonraki turda tekrar denenir */ }
   }, [jobs]);
 
   useEffect(() => {
@@ -243,7 +252,7 @@ export default function MigrationPage() {
       });
       const data = await res.json();
       if (data.success) { setTestStatus("success"); toast.success("SSH bağlantısı başarılı!"); }
-      else throw new Error(data.error);
+      else throw new Error(data.error ?? "SSH bağlantısı kurulamadı");
     } catch (err) {
       setTestStatus("error");
       toast.error(err instanceof Error ? err.message : "Bağlantı hatası");
@@ -259,7 +268,7 @@ export default function MigrationPage() {
       });
       const data = await res.json();
       if (data.sites) {
-        setSites(data.sites); setListStatus("success");
+        setSites(data.sites); setSelected(new Set()); setListStatus("success");
         toast.success(`${data.sites.length} WordPress sitesi bulundu`);
       } else throw new Error(data.error);
     } catch (err) {
@@ -526,9 +535,14 @@ export default function MigrationPage() {
                   </span>
                   <button
                     onClick={async () => {
-                      await fetch("/api/migration?scope=failed", { method: "DELETE" });
-                      setJobs((prev) => prev.filter((j) => j.status !== "failed"));
-                      toast.success("Başarısız işler temizlendi");
+                      try {
+                        const res = await fetch("/api/migration?scope=failed", { method: "DELETE" });
+                        if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error ?? "Temizlenemedi");
+                        setJobs((prev) => prev.filter((j) => j.status !== "failed"));
+                        toast.success("Başarısız işler temizlendi");
+                      } catch (e) {
+                        toast.error(e instanceof Error ? e.message : "Temizlenemedi");
+                      }
                     }}
                     className="text-[10px] underline underline-offset-2 hover:text-red-300 transition-colors"
                     data-testid="clear-failed-btn"

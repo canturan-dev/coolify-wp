@@ -107,6 +107,9 @@ export async function POST(
       const password = body.password?.trim();
       if (!username || !password)
         return NextResponse.json({ error: "Kullanıcı adı ve yeni şifre gerekli" }, { status: 400 });
+      // "-" ile başlayan kullanıcı adı WP-CLI global seçeneği (--exec=<php> vb.) olarak yorumlanır
+      if (username.startsWith("-"))
+        return NextResponse.json({ error: "Geçersiz kullanıcı adı" }, { status: 400 });
       result = await runWpCliForSite(site, ["user", "update", username, `--user_pass=${password}`]);
       break;
     }
@@ -142,6 +145,8 @@ export async function POST(
     case "delete-plugin": {
       const plugin = body.plugin?.trim();
       if (!plugin) return NextResponse.json({ error: "Plugin adı gerekli" }, { status: 400 });
+      if (!/^[A-Za-z0-9_][A-Za-z0-9_.-]*$/.test(plugin))
+        return NextResponse.json({ error: "Geçersiz plugin adı" }, { status: 400 });
       await runWpCliForSite(site, ["plugin", "deactivate", plugin]);
       const delPlugin = await forceDeleteWpAssetForSite(site, "plugin", plugin);
       if (delPlugin.code !== 0)

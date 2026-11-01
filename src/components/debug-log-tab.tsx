@@ -46,7 +46,7 @@ export default function DebugLogTab({ siteId }: { siteId: string }) {
     }
   }, [siteId]);
 
-  useEffect(() => { fetchLog(); }, [fetchLog]);
+  useEffect(() => { queueMicrotask(fetchLog); }, [fetchLog]);
 
   useEffect(() => {
     if (autoRefresh) {

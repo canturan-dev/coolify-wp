@@ -8,7 +8,8 @@ export async function GET(req: Request) {
   try {
     await requireAuth();
     const { searchParams } = new URL(req.url);
-    const limit = Math.min(500, parseInt(searchParams.get("limit") ?? "100", 10) || 100);
+    // Negatif/0 değer (örn. ?limit=-5) Postgres'te "LIMIT must not be negative" → 500 veriyordu
+    const limit = Math.max(1, Math.min(500, parseInt(searchParams.get("limit") ?? "100", 10) || 100));
     const rows = await getRecentActivity(limit);
     return NextResponse.json(rows);
   } catch (e) {

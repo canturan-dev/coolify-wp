@@ -74,7 +74,9 @@ export async function runWpCliOnContainer(
     .map((a) => `'${a.replace(/'/g, "'\\''")}'`)
     .join(" ");
 
-  console.log(`[WP-CLI] (${container}) Running: wp ${args.join(" ")}`);
+  // --user_pass / --admin_password gibi şifre argümanları loglara düz metin düşmesin
+  const safeArgs = args.map((a) => a.replace(/^(--[\w-]*pass[\w-]*=).*/i, "$1***"));
+  console.log(`[WP-CLI] (${container}) Running: wp ${safeArgs.join(" ")}`);
   const result = await ssh.execCommand(
     `docker exec -u www-data ${container} wp ${escapedArgs} --allow-root --path=${wpPath}`
   );

@@ -7,6 +7,7 @@ import { eq } from "drizzle-orm";
 import { getDriveAccountInfo, testDriveConnection } from "@/lib/google-drive";
 import { getDomscanStatus } from "@/lib/domscan";
 import { requireAuth, requirePermission, HttpError } from "@/lib/rbac";
+import { logActivity } from "@/lib/activity";
 
 const ALLOWED_KEYS = ["google_drive_json"] as const;
 type AllowedKey = typeof ALLOWED_KEYS[number];
@@ -34,14 +35,16 @@ export async function GET() {
 }
 
 export async function POST(req: Request) {
+  let ctx;
   try {
-    requirePermission(await requireAuth(), "settings.write");
+    ctx = await requireAuth();
+    requirePermission(ctx, "settings.write");
   } catch (e) {
     if (e instanceof HttpError) return NextResponse.json({ error: e.message }, { status: e.status });
     throw e;
   }
 
-  const { key, value, action } = await req.json() as { key?: AllowedKey; value?: string; action?: string };
+  const { key, value, action } = await req.json().catch(() => ({})) as { key?: AllowedKey; value?: string; action?: string };
 
   // Drive bağlantı testi
   if (action === "test-drive") {
@@ -53,6 +56,7 @@ export async function POST(req: Request) {
   if (action === "remove-drive") {
     await db.delete(appSettings).where(eq(appSettings.key, "google_drive_json"));
     await db.delete(appSettings).where(eq(appSettings.key, "google_drive_oauth"));
+    await logActivity({ ctx, action: "settings.drive.remove", targetType: "setting", targetLabel: "google-drive" });
     return NextResponse.json({ ok: true });
   }
 
@@ -79,6 +83,7 @@ export async function POST(req: Request) {
     .insert(appSettings)
     .values({ key, value, updatedAt: new Date() })
     .onConflictDoUpdate({ target: appSettings.key, set: { value, updatedAt: new Date() } });
+  await logActivity({ ctx, action: "settings.update", targetType: "setting", targetLabel: key });
 
   return NextResponse.json({ ok: true });
 }

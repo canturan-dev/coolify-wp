@@ -7,12 +7,14 @@ import { eq } from "drizzle-orm";
 import { getConfig } from "@/lib/config";
 import { getHostingStackInfo } from "@/lib/shared-hosting";
 import { siteDbName } from "@/lib/ssh";
-import { requireAuth, requirePermission, HttpError } from "@/lib/rbac";
+import { requireAuth, requirePermission, roleAtLeast, HttpError } from "@/lib/rbac";
 
 /** GET /api/sites/[id]/database — site veritabanı bilgileri + phpMyAdmin erişimi */
 export async function GET(_req: Request, { params }: { params: Promise<{ id: string }> }) {
+  let ctx;
   try {
-    requirePermission(await requireAuth(), "read");
+    ctx = await requireAuth();
+    requirePermission(ctx, "read");
   } catch (e) {
     if (e instanceof HttpError) return NextResponse.json({ error: e.message }, { status: e.status });
     throw e;
@@ -27,7 +29,9 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
   return NextResponse.json({
     dbName: site.dbName || siteDbName(site.domain),
     dbUser: cfg.mysqlUser || null,
-    dbPassword: cfg.mysqlPassword || null,
+    // Paylaşımlı MySQL şifresi TÜM sitelerin DB'lerine erişim verir — salt-okunur
+    // (viewer) rolüne gösterilmez.
+    dbPassword: roleAtLeast(ctx.role, "operator") ? cfg.mysqlPassword || null : null,
     dbHost: "mysql",
     pmaUrl: stack?.pmaDomain ? `https://${stack.pmaDomain}` : null,
   });

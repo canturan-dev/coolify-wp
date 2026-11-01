@@ -1,18 +1,22 @@
 export const dynamic = "force-dynamic";
 
 import { NextResponse } from "next/server";
-import { auth } from "@/lib/auth";
-import { headers } from "next/headers";
 import { db } from "@/lib/db";
 import { appSettings } from "@/lib/db/schema";
+import { requireAuth, requirePermission, HttpError } from "@/lib/rbac";
 
 /** Kullanıcıyı Google OAuth onay ekranına yönlendirir.
  *  CSRF koruması: random state üretilir, DB'ye 10 dk TTL ile kaydedilir.
  *  Callback'te state doğrulanır.
+ *  Drive bağlantısı bir sistem ayarıdır → sadece admin ("settings.write").
  */
 export async function GET() {
-  const session = await auth.api.getSession({ headers: await headers() });
-  if (!session) return NextResponse.json({ error: "Yetkisiz" }, { status: 401 });
+  try {
+    requirePermission(await requireAuth(), "settings.write");
+  } catch (e) {
+    if (e instanceof HttpError) return NextResponse.json({ error: e.message }, { status: e.status });
+    throw e;
+  }
 
   const clientId = process.env.GOOGLE_CLIENT_ID;
   if (!clientId) {

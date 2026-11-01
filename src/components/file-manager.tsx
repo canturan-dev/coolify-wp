@@ -57,23 +57,39 @@ export default function FileManager({ siteId }: { siteId: string }) {
   const [search, setSearch] = useState("");
   const fileInputRef = useRef<HTMLInputElement>(null);
 
+  // Hızlı klasör geçişlerinde eski (yavaş) yanıt yenisinin üzerine yazmasın:
+  // yalnızca son isteğin ve hâlâ gösterilen klasörün sonucu uygulanır.
+  const listReqRef = useRef(0);
+  const currentPathRef = useRef(path);
+
   const rel = (name: string) => (path ? `${path}/${name}` : name);
 
   const fetchList = useCallback(async (p: string) => {
+    if (p !== currentPathRef.current) return; // artık gösterilmeyen klasörün yenilemesi
+    const req = ++listReqRef.current;
     setLoading(true);
     try {
       const res = await fetch(`/api/sites/${siteId}/files?path=${encodeURIComponent(p)}`);
       const data = await res.json();
+      if (req !== listReqRef.current) return;
       if (!res.ok) throw new Error(data.error ?? "Dizin okunamadı");
       setEntries(data.entries ?? []);
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Dizin okunamadı");
+      if (req === listReqRef.current) toast.error(e instanceof Error ? e.message : "Dizin okunamadı");
     } finally {
-      setLoading(false);
+      if (req === listReqRef.current) setLoading(false);
     }
   }, [siteId]);
 
-  useEffect(() => { fetchList(path); setSearch(""); }, [path, fetchList]);
+  useEffect(() => {
+    currentPathRef.current = path;
+    queueMicrotask(() => fetchList(path));
+  }, [path, fetchList]);
+
+  function navigate(p: string) {
+    setPath(p);
+    setSearch("");
+  }
 
   const filteredEntries = entries.filter((e) => !search || e.name.toLowerCase().includes(search.toLowerCase()));
 
@@ -156,7 +172,7 @@ export default function FileManager({ siteId }: { siteId: string }) {
   }
 
   async function handleCreate() {
-    if (!createName.trim()) return;
+    if (!createName.trim() || busy === "create") return;
     const isDir = createOpen === "dir";
     const ok = isDir
       ? await jsonAction({ action: "mkdir", path, name: createName.trim() }, "Klasör oluşturuldu", "create")
@@ -172,13 +188,13 @@ export default function FileManager({ siteId }: { siteId: string }) {
       <div className="flex flex-wrap items-center justify-between gap-2">
         {/* Breadcrumb */}
         <div className="flex items-center gap-1 text-xs font-mono text-zinc-500 overflow-x-auto">
-          <button onClick={() => setPath("")} className="flex items-center gap-1 hover:text-white transition-colors shrink-0" data-testid="fm-breadcrumb-root">
+          <button onClick={() => navigate("")} className="flex items-center gap-1 hover:text-white transition-colors shrink-0" data-testid="fm-breadcrumb-root">
             <Home className="h-3 w-3" strokeWidth={1.5} /> html
           </button>
           {crumbs.map((c, i) => (
             <span key={i} className="flex items-center gap-1 shrink-0">
               <ChevronRight className="h-3 w-3 text-zinc-700" />
-              <button onClick={() => setPath(crumbs.slice(0, i + 1).join("/"))} className="hover:text-white transition-colors">{c}</button>
+              <button onClick={() => navigate(crumbs.slice(0, i + 1).join("/"))} className="hover:text-white transition-colors">{c}</button>
             </span>
           ))}
         </div>
@@ -232,7 +248,7 @@ export default function FileManager({ siteId }: { siteId: string }) {
             </div>
           )}
           {path && (
-            <button onClick={() => setPath(path.split("/").slice(0, -1).join("/"))} className="w-full flex items-center gap-3 px-4 py-2.5 hover:bg-white/5 transition-colors text-left" data-testid="fm-up-btn">
+            <button onClick={() => navigate(path.split("/").slice(0, -1).join("/"))} className="w-full flex items-center gap-3 px-4 py-2.5 hover:bg-white/5 transition-colors text-left" data-testid="fm-up-btn">
               <Folder className="h-4 w-4 text-zinc-600" strokeWidth={1.5} />
               <span className="text-sm font-mono text-zinc-500">..</span>
             </button>
@@ -260,7 +276,7 @@ export default function FileManager({ siteId }: { siteId: string }) {
                 <button
                   className={`flex-1 min-w-0 text-left ${entry.type === "dir" ? "cursor-pointer" : EDITABLE_EXT.test(entry.name) ? "cursor-pointer" : "cursor-default"}`}
                   onClick={() => {
-                    if (entry.type === "dir") setPath(rel(entry.name));
+                    if (entry.type === "dir") navigate(rel(entry.name));
                     else if (EDITABLE_EXT.test(entry.name)) openEditor(entry);
                   }}
                 >
@@ -391,6 +407,7 @@ export default function FileManager({ siteId }: { siteId: string }) {
                 await jsonAction({ action: "delete", path: rel(deleteTarget.name) }, `${deleteTarget.name} silindi`, "delete");
                 setDeleteTarget(null);
               }}
+              disabled={busy === "delete"}
               className="bg-red-600 hover:bg-red-700 text-white"
               data-testid="fm-delete-confirm-btn"
             >

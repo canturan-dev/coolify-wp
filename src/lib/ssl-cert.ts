@@ -39,7 +39,7 @@ export async function getSslCertInfo(domain: string, timeoutMs = 6000): Promise<
         const validFrom = cert.valid_from ? new Date(cert.valid_from) : null;
         const validTo = cert.valid_to ? new Date(cert.valid_to) : null;
         const daysRemaining = validTo
-          ? Math.round((validTo.getTime() - Date.now()) / (1000 * 60 * 60 * 24))
+          ? Math.floor((validTo.getTime() - Date.now()) / (1000 * 60 * 60 * 24))
           : null;
         const altNames = (cert.subjectaltname ?? "")
           .split(",")

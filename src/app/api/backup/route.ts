@@ -92,13 +92,21 @@ export async function POST(req: Request) {
     throw e;
   }
 
-  const body = await req.json();
+  const body = await req.json().catch(() => null);
   const parsed = triggerSchema.safeParse(body);
   if (!parsed.success) {
     return NextResponse.json({ error: "Geçersiz veri" }, { status: 400 });
   }
 
   const { siteId, type, keepLocal } = parsed.data;
+
+  // runBackup bu kontrolleri arka planda yapıp hata fırlatıyordu — istek ise yine
+  // "Yedek başlatıldı" (200) dönüp aktiviteye başarılı kayıt düşüyordu.
+  const [site] = await db.select({ hostingMode: wpSite.hostingMode }).from(wpSite).where(eq(wpSite.id, siteId));
+  if (!site) return NextResponse.json({ error: "Site bulunamadı" }, { status: 404 });
+  if (site.hostingMode !== "shared") {
+    return NextResponse.json({ error: "Yedekleme yalnızca Paylaşımlı Hosting siteleri için destekleniyor" }, { status: 400 });
+  }
 
   // Arka planda çalıştır, hemen cevap dön
   runBackup({ siteId, type, isAutoBackup: false, keepLocal }).catch(console.error);

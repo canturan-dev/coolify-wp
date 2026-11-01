@@ -25,7 +25,7 @@ import { siteDbName } from "@/lib/ssh";
 import { exportSharedSiteDatabase, exportSharedSiteFiles } from "@/lib/shared-hosting";
 import { uploadToDrive, deleteFromDrive, isDriveConfigured } from "@/lib/google-drive";
 import { getConfig } from "@/lib/config";
-import { eq, and, desc } from "drizzle-orm";
+import { eq, and, desc, inArray } from "drizzle-orm";
 import { sendAlert } from "@/lib/alerts";
 import { randomBytes } from "crypto";
 import * as fs from "fs/promises";
@@ -233,7 +233,10 @@ export async function runDailyBackups() {
   const sites = await db
     .select()
     .from(wpSite)
-    .where(eq(wpSite.status, "active"));
+    // "error" da dahil: site-monitor HTTP kontrolü başarısız olan siteyi "error"
+    // yapıyor — sadece "active" filtrelemek, geçici olarak erişilemeyen (ya da
+    // HEAD'e yanıt vermeyen) sitelerin otomatik yedeğini sessizce ATLIYORDU.
+    .where(inArray(wpSite.status, ["active", "error"]));
 
   console.log(`[CoolWP Cron] Günlük yedek başlatılıyor: ${sites.length} site`);
 
@@ -276,7 +279,10 @@ export async function enforceBackupRetention(siteId?: string): Promise<void> {
     const rows = await db
       .select()
       .from(backup)
-      .where(and(eq(backup.siteId, sid), eq(backup.status, "completed")))
+      // importedFromDrive (başka panelin) yedekleri hariç: bunların satırı silinse
+      // bile Drive dosyasına dokunulmadığı için backup-sync 60sn sonra yeniden içe
+      // aktarıyor → her temizlikte sil/geri-ekle döngüsü ve limitin yanlış sayılması.
+      .where(and(eq(backup.siteId, sid), eq(backup.status, "completed"), eq(backup.importedFromDrive, false)))
       .orderBy(desc(backup.createdAt));
 
     const toDelete = new Map<string, typeof rows[number]>();

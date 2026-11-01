@@ -79,15 +79,16 @@ export default function SitesPage() {
     try {
       const res = await fetch("/api/sites");
       const data = await res.json();
+      if (!res.ok || !Array.isArray(data)) throw new Error(data?.error);
       setSites(data);
-    } catch {
-      toast.error("Siteler yüklenemedi");
+    } catch (e) {
+      toast.error(e instanceof Error && e.message ? e.message : "Siteler yüklenemedi");
     } finally {
       setLoading(false);
     }
   }
 
-  useEffect(() => { fetchSites(); fetchStackStatus(); }, []);
+  useEffect(() => { queueMicrotask(() => { fetchSites(); fetchStackStatus(); }); }, []);
 
   async function handleAdd(e: React.FormEvent) {
     e.preventDefault();
@@ -116,11 +117,12 @@ export default function SitesPage() {
   async function handleDelete(id: string, name: string) {
     if (!confirm(`"${name}" sitesini silmek istediğinize emin misiniz?`)) return;
     try {
-      await fetch(`/api/sites?id=${id}`, { method: "DELETE" });
+      const res = await fetch(`/api/sites?id=${id}`, { method: "DELETE" });
+      if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error ?? "Site silinemedi");
       toast.success("Site silindi");
       fetchSites();
-    } catch {
-      toast.error("Site silinemedi");
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Site silinemedi");
     }
   }
 

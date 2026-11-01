@@ -114,7 +114,7 @@ export default function ActivityPage() {
     }
   }, []);
 
-  useEffect(() => { fetchData(); }, [fetchData]);
+  useEffect(() => { queueMicrotask(fetchData); }, [fetchData]);
 
   const filtered = filter === "all" ? rows : rows.filter((r) => r.status === filter);
   const successCount = rows.filter((r) => r.status === "success").length;

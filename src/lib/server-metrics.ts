@@ -37,7 +37,7 @@ export async function getServerMetrics(): Promise<ServerMetrics> {
 
     const parts = res.stdout.split(/===[A-Z]+===/).map((s) => s.trim());
     // parts[0] boş (ilk marker öncesi), sonrası: loadavg, cpuinfo, meminfo, diskinfo, uptime, docker
-    const [_, loadRaw, cpuRaw, memRaw, diskRaw, uptimeRaw, dockerRaw] = parts;
+    const [loadRaw = "", cpuRaw = "", memRaw = "", diskRaw = "", uptimeRaw = "", dockerRaw = ""] = parts.slice(1);
 
     // Load Average
     const load = loadRaw.split(/\s+/).slice(0, 3).map(Number) as [number, number, number];

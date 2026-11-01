@@ -22,7 +22,8 @@ export async function coolifyFetch<T>(
     throw new Error("Coolify API URL veya token eksik. Ayarlar sayfasından yapılandırın.");
   }
 
-  const url = `${apiUrl}/api/v1${path}`;
+  // Sondaki "/" (ör. "https://coolify.example.com/") çift slash'a yol açmasın
+  const url = `${apiUrl.replace(/\/+$/, "")}/api/v1${path}`;
   const res = await fetch(url, {
     ...options,
     headers: {
@@ -86,6 +87,8 @@ export function decodeComposeRaw(raw: string): { yaml: string; wasBase64: boolea
   return { yaml: raw, wasBase64: false };
 }
 
+// `_wasBase64` parametresi geriye dönük imza uyumluluğu için korunuyor (çağıranlar geçiyor)
+// eslint-disable-next-line @typescript-eslint/no-unused-vars
 export function encodeComposeRaw(yaml: string, _wasBase64?: boolean): string {
   // Coolify PATCH her zaman base64 ister
   return Buffer.from(yaml, "utf-8").toString("base64");

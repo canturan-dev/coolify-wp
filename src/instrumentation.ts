@@ -19,8 +19,11 @@ export async function register() {
       }
     }
     if (!dbReady) {
+      // Sadece migration atlanır — eskiden burada `return` edildiği için cron
+      // job'ları (otomatik yedek, monitor, güvenlik taraması) da HİÇ kayıt
+      // edilmiyordu ve DB sonradan hazır olsa bile süreç yeniden başlatılana
+      // kadar otomatik yedek alınmıyordu.
       console.error("[migrate] Veritabanına 30 saniye içinde bağlanılamadı, migration adımları atlanıyor.");
-      return;
     }
 
     // DB migration — TÜM şema değişiklikleri artık drizzle/*.sql migration
@@ -32,7 +35,7 @@ export async function register() {
     // migration'ına taşındı (IF NOT EXISTS korumalı, canlıda zaten var olan
     // kolonlarla çakışmaz). Yeni bir tablo/kolon eklerken artık BURAYA değil,
     // schema.ts'e ekleyip `npx drizzle-kit generate` çalıştırın.
-    try {
+    if (dbReady) try {
       const { migrate } = await import("drizzle-orm/postgres-js/migrator");
       const path = await import("path");
       const migrationsFolder = path.join(process.cwd(), "drizzle");

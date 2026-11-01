@@ -74,6 +74,13 @@ export async function POST(req: Request) {
       siteIds?: string[];
       type: "core" | "plugins" | "themes" | "all";
     };
+    // Geçersiz type'ta hiçbir komut çalışmadan her site "başarılı" raporlanıp loglanıyordu
+    if (!["core", "plugins", "themes", "all"].includes(type)) {
+      return NextResponse.json({ error: "Geçersiz güncelleme türü" }, { status: 400 });
+    }
+    if (siteIds !== undefined && (!Array.isArray(siteIds) || siteIds.some((s) => typeof s !== "string"))) {
+      return NextResponse.json({ error: "Geçersiz siteIds" }, { status: 400 });
+    }
 
     const sites = siteIds && siteIds.length > 0
       ? await db.select().from(wpSite).where(inArray(wpSite.id, siteIds))

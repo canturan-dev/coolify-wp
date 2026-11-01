@@ -8,10 +8,6 @@ import { runWpCliForSite } from "@/lib/site-wp-cli";
 import { cacheGet, cacheSet, TTL } from "@/lib/cache";
 import { requireAuth, requirePermission, HttpError } from "@/lib/rbac";
 
-interface WpCoreInfo {
-  wp_version: string;
-}
-
 export async function GET(
   _req: Request,
   { params }: { params: Promise<{ id: string }> }

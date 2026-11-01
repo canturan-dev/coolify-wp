@@ -6,13 +6,12 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { UserSettings } from "@/components/user-settings";
 import { NotificationSettings } from "@/components/notification-settings";
 import {
   ServerIcon, Cloud, Users, ShieldCheck,
   Eye, EyeOff, Loader2, CheckCircle2, XCircle, FlaskConical,
-  Save, Plus, Trash2, Key, UserPlus, RefreshCw, ExternalLink,
+  Save, Trash2, ExternalLink,
   Terminal, Boxes, Bell, Globe,
 } from "lucide-react";
 
@@ -24,7 +23,6 @@ interface Config {
   redisHost: string; redisPort: string; redisUsername: string; redisPassword: string;
   domscanApiKey: string;
 }
-interface UserRow { id: string; name: string; email: string; emailVerified: boolean; createdAt: string; }
 
 /* ─── Small helpers ──────────────────────────────────────── */
 const cardCls = "bg-card border border-border rounded-lg";
@@ -95,6 +93,28 @@ function ConfiguredStatus({ configured, connectedLabel = "Yapılandırıldı" }:
   );
 }
 
+/* Render içinde tanımlanınca her render'da yeni bileşen tipi oluşup remount
+ * oluyordu — modül seviyesine taşındı, durum prop olarak geliyor. */
+function SaveBtn({ saving, onClick }: { saving: boolean; onClick: () => void }) {
+  return (
+    <Button size="sm" onClick={onClick} disabled={saving}
+      className="h-8 text-xs bg-primary hover:bg-primary/90 text-white gap-1.5">
+      {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" strokeWidth={1.5} />}
+      Kaydet
+    </Button>
+  );
+}
+
+function TestBtn({ testing, onClick, label = "Test" }: { testing: boolean; onClick: () => void; label?: string }) {
+  return (
+    <Button variant="outline" size="sm" onClick={onClick} disabled={testing}
+      className="h-8 text-xs border-white/10 text-zinc-400 hover:text-white hover:bg-white/5 gap-1.5">
+      {testing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <FlaskConical className="h-3.5 w-3.5" strokeWidth={1.5} />}
+      {label}
+    </Button>
+  );
+}
+
 /* ─── Main Page ──────────────────────────────────────────── */
 export default function SettingsPage() {
   const [config, setConfig] = useState<Config>({
@@ -108,20 +128,6 @@ export default function SettingsPage() {
   const [savingSection, setSavingSection] = useState<string | null>(null);
   const [testResult, setTestResult] = useState<Record<string, { ok: boolean; error?: string; version?: string } | null>>({});
   const [testing, setTesting] = useState<string | null>(null);
-
-  /* Users */
-  const [users, setUsers] = useState<UserRow[]>([]);
-  const [loadingUsers, setLoadingUsers] = useState(false);
-  const [newUserOpen, setNewUserOpen] = useState(false);
-  const [newUser, setNewUser] = useState({ name: "", email: "", password: "" });
-  const [creatingUser, setCreatingUser] = useState(false);
-  const [deletingUserId, setDeletingUserId] = useState<string | null>(null);
-
-  /* Change password */
-  const [changePassOpen, setChangePassOpen] = useState(false);
-  const [changePassTarget, setChangePassTarget] = useState<UserRow | null>(null);
-  const [newPass, setNewPass] = useState("");
-  const [changingPass, setChangingPass] = useState(false);
 
   /* Google Drive */
   const [driveStatus, setDriveStatus] = useState<{ configured: boolean; email?: string | null; source?: string | null } | null>(null);
@@ -141,16 +147,6 @@ export default function SettingsPage() {
     finally { setLoadingConfig(false); }
   }, []);
 
-  const fetchUsers = useCallback(async () => {
-    setLoadingUsers(true);
-    try {
-      const res = await fetch("/api/users");
-      if (!res.ok) throw new Error();
-      setUsers(await res.json());
-    } catch { toast.error("Kullanıcılar yüklenemedi"); }
-    finally { setLoadingUsers(false); }
-  }, []);
-
   const fetchDriveStatus = useCallback(async () => {
     try {
       const res = await fetch("/api/settings");
@@ -161,7 +157,7 @@ export default function SettingsPage() {
     } catch {}
   }, []);
 
-  useEffect(() => { fetchConfig(); fetchUsers(); fetchDriveStatus(); }, [fetchConfig, fetchUsers, fetchDriveStatus]);
+  useEffect(() => { queueMicrotask(() => { fetchConfig(); fetchDriveStatus(); }); }, [fetchConfig, fetchDriveStatus]);
 
   async function saveSection(section: string, keys: (keyof Config)[]) {
     setSavingSection(section);
@@ -194,64 +190,6 @@ export default function SettingsPage() {
     } catch { setTestResult((prev) => ({ ...prev, [action]: { ok: false, error: "İstek başarısız" } })); }
     finally { setTesting(null); }
   }
-
-  async function createUser() {
-    if (!newUser.name || !newUser.email || newUser.password.length < 8) {
-      toast.error("Tüm alanları doldurun. Şifre en az 8 karakter olmalı."); return;
-    }
-    setCreatingUser(true);
-    try {
-      const res = await fetch("/api/users", {
-        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(newUser),
-      });
-      const d = await res.json() as { ok?: boolean; error?: string };
-      if (!res.ok) throw new Error(d.error);
-      toast.success("Kullanıcı oluşturuldu");
-      setNewUserOpen(false); setNewUser({ name: "", email: "", password: "" }); fetchUsers();
-    } catch (e) { toast.error(e instanceof Error ? e.message : "Hata"); }
-    finally { setCreatingUser(false); }
-  }
-
-  async function deleteUser(id: string, name: string) {
-    if (!confirm(`"${name}" kullanıcısını silmek istediğinizden emin misiniz?`)) return;
-    setDeletingUserId(id);
-    try {
-      const res = await fetch(`/api/users/${id}`, { method: "DELETE" });
-      if (!res.ok) throw new Error((await res.json()).error);
-      toast.success("Kullanıcı silindi"); fetchUsers();
-    } catch (e) { toast.error(e instanceof Error ? e.message : "Silinemedi"); }
-    finally { setDeletingUserId(null); }
-  }
-
-  async function changePassword() {
-    if (!changePassTarget || newPass.length < 8) { toast.error("Şifre en az 8 karakter olmalı"); return; }
-    setChangingPass(true);
-    try {
-      const res = await fetch(`/api/users/${changePassTarget.id}`, {
-        method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ password: newPass }),
-      });
-      if (!res.ok) throw new Error((await res.json()).error);
-      toast.success("Şifre güncellendi");
-      setChangePassOpen(false); setNewPass("");
-    } catch (e) { toast.error(e instanceof Error ? e.message : "Hata"); }
-    finally { setChangingPass(false); }
-  }
-
-  const SaveBtn = ({ section, keys }: { section: string; keys: (keyof Config)[] }) => (
-    <Button size="sm" onClick={() => saveSection(section, keys)} disabled={savingSection === section}
-      className="h-8 text-xs bg-primary hover:bg-primary/90 text-white gap-1.5">
-      {savingSection === section ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" strokeWidth={1.5} />}
-      Kaydet
-    </Button>
-  );
-
-  const TestBtn = ({ action, payload, label = "Test" }: { action: string; payload: Partial<Config>; label?: string }) => (
-    <Button variant="outline" size="sm" onClick={() => testConnection(action, payload)} disabled={testing === action}
-      className="h-8 text-xs border-white/10 text-zinc-400 hover:text-white hover:bg-white/5 gap-1.5">
-      {testing === action ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <FlaskConical className="h-3.5 w-3.5" strokeWidth={1.5} />}
-      {label}
-    </Button>
-  );
 
   return (
     <div className="max-w-5xl space-y-6">
@@ -301,8 +239,8 @@ export default function SettingsPage() {
                     <SecretInput value={config.coolifyApiToken} onChange={(v) => setConfig((p) => ({ ...p, coolifyApiToken: v }))} placeholder="2|xxxxxxxxxxxxx" />
                   </div>
                   <div className="flex items-center gap-2 pt-1">
-                    <SaveBtn section="coolify" keys={["coolifyApiUrl", "coolifyApiToken"]} />
-                    <TestBtn action="test-coolify" payload={{ coolifyApiUrl: config.coolifyApiUrl, coolifyApiToken: config.coolifyApiToken }} label="Bağlantı Test Et" />
+                    <SaveBtn saving={savingSection === "coolify"} onClick={() => saveSection("coolify", ["coolifyApiUrl", "coolifyApiToken"])} />
+                    <TestBtn testing={testing === "test-coolify"} onClick={() => testConnection("test-coolify", { coolifyApiUrl: config.coolifyApiUrl, coolifyApiToken: config.coolifyApiToken })} label="Bağlantı Test Et" />
                     {config.coolifyApiUrl && (
                       <a href={config.coolifyApiUrl} target="_blank" rel="noopener noreferrer">
                         <Button variant="ghost" size="sm" className="h-8 w-8 p-0 text-zinc-500 hover:text-white">
@@ -349,8 +287,8 @@ export default function SettingsPage() {
                     <SecretInput value={config.sshPrivateKey} onChange={(v) => setConfig((p) => ({ ...p, sshPrivateKey: v }))} placeholder="-----BEGIN OPENSSH PRIVATE KEY----- ..." />
                   </div>
                   <div className="flex items-center gap-2 pt-1">
-                    <SaveBtn section="ssh" keys={["sshHost", "sshPort", "sshUser", "sshPassword", "sshPrivateKey"]} />
-                    <TestBtn action="test-ssh" payload={{ sshHost: config.sshHost, sshPort: config.sshPort, sshUser: config.sshUser, sshPassword: config.sshPassword, sshPrivateKey: config.sshPrivateKey }} label="SSH Test Et" />
+                    <SaveBtn saving={savingSection === "ssh"} onClick={() => saveSection("ssh", ["sshHost", "sshPort", "sshUser", "sshPassword", "sshPrivateKey"])} />
+                    <TestBtn testing={testing === "test-ssh"} onClick={() => testConnection("test-ssh", { sshHost: config.sshHost, sshPort: config.sshPort, sshUser: config.sshUser, sshPassword: config.sshPassword, sshPrivateKey: config.sshPrivateKey })} label="SSH Test Et" />
                   </div>
                   <TestResult result={testResult["test-ssh"] ?? null} />
                 </>
@@ -389,8 +327,8 @@ export default function SettingsPage() {
                     <p className="text-[11px] text-zinc-500">domscan.net üzerinden ücretsiz alınabilir — ayda 10.000 kredi, sorgu başına 2 kredi</p>
                   </div>
                   <div className="flex items-center gap-2 pt-1">
-                    <SaveBtn section="domscan" keys={["domscanApiKey"]} />
-                    <TestBtn action="test-domscan" payload={{ domscanApiKey: config.domscanApiKey }} label="Bağlantıyı Test Et" />
+                    <SaveBtn saving={savingSection === "domscan"} onClick={() => saveSection("domscan", ["domscanApiKey"])} />
+                    <TestBtn testing={testing === "test-domscan"} onClick={() => testConnection("test-domscan", { domscanApiKey: config.domscanApiKey })} label="Bağlantıyı Test Et" />
                   </div>
                   <TestResult result={testResult["test-domscan"] ?? null} />
                 </>
@@ -415,56 +353,6 @@ export default function SettingsPage() {
         </TabsContent>
         </div>
       </Tabs>
-
-      {/* ── Add User Dialog ── */}
-      <Dialog open={newUserOpen} onOpenChange={setNewUserOpen}>
-        <DialogContent className="bg-card border-white/10">
-          <DialogHeader>
-            <DialogTitle className="font-[family-name:var(--font-heading)]">Yeni Kullanıcı Ekle</DialogTitle>
-          </DialogHeader>
-          <div className="space-y-4 pt-2">
-            <div className="space-y-1.5">
-              <Label className={labelCls}>Ad Soyad</Label>
-              <Input placeholder="Ahmet Yılmaz" value={newUser.name} onChange={(e) => setNewUser((u) => ({ ...u, name: e.target.value }))} className={inputCls} />
-            </div>
-            <div className="space-y-1.5">
-              <Label className={labelCls}>E-posta</Label>
-              <Input type="email" placeholder="ahmet@sirket.com" value={newUser.email} onChange={(e) => setNewUser((u) => ({ ...u, email: e.target.value }))} className={inputCls} />
-            </div>
-            <div className="space-y-1.5">
-              <Label className={labelCls}>Şifre (min. 8 karakter)</Label>
-              <SecretInput value={newUser.password} onChange={(v) => setNewUser((u) => ({ ...u, password: v }))} placeholder="Güçlü bir şifre" />
-            </div>
-            <div className="flex justify-end gap-2 pt-1">
-              <Button variant="outline" onClick={() => setNewUserOpen(false)} className="border-white/10 text-zinc-400 hover:text-white hover:bg-white/5">İptal</Button>
-              <Button onClick={createUser} disabled={creatingUser} className="bg-primary hover:bg-primary/90 text-white">
-                {creatingUser && <Loader2 className="h-3.5 w-3.5 animate-spin mr-1.5" />}Oluştur
-              </Button>
-            </div>
-          </div>
-        </DialogContent>
-      </Dialog>
-
-      {/* ── Change Password Dialog ── */}
-      <Dialog open={changePassOpen} onOpenChange={(o) => { setChangePassOpen(o); if (!o) setNewPass(""); }}>
-        <DialogContent className="bg-card border-white/10">
-          <DialogHeader>
-            <DialogTitle className="font-[family-name:var(--font-heading)]">Şifre Değiştir — {changePassTarget?.name}</DialogTitle>
-          </DialogHeader>
-          <div className="space-y-4 pt-2">
-            <div className="space-y-1.5">
-              <Label className={labelCls}>Yeni Şifre (min. 8 karakter)</Label>
-              <SecretInput value={newPass} onChange={setNewPass} placeholder="Yeni şifre" />
-            </div>
-            <div className="flex justify-end gap-2 pt-1">
-              <Button variant="outline" onClick={() => setChangePassOpen(false)} className="border-white/10 text-zinc-400 hover:text-white hover:bg-white/5">İptal</Button>
-              <Button onClick={changePassword} disabled={changingPass || newPass.length < 8} className="bg-primary hover:bg-primary/90 text-white">
-                {changingPass && <Loader2 className="h-3.5 w-3.5 animate-spin mr-1.5" />}Güncelle
-              </Button>
-            </div>
-          </div>
-        </DialogContent>
-      </Dialog>
     </div>
   );
 }
@@ -511,12 +399,14 @@ function GoogleDriveTab({ driveStatus, onRefresh }: {
   async function handleRemove() {
     setRemoving(true);
     try {
-      await fetch("/api/settings", {
+      const res = await fetch("/api/settings", {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ action: "remove-drive" }),
       });
+      if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error ?? "Kaldırılamadı");
       toast.success("Drive bağlantısı kaldırıldı"); onRefresh();
-    } finally { setRemoving(false); }
+    } catch (e) { toast.error(e instanceof Error ? e.message : "Kaldırılamadı"); }
+    finally { setRemoving(false); }
   }
 
   const cardCls = "bg-card border border-border rounded-lg";
@@ -611,7 +501,7 @@ function HostingStackTab() {
     } finally { setLoading(false); }
   }, []);
 
-  useEffect(() => { fetchStatus(); }, [fetchStatus]);
+  useEffect(() => { queueMicrotask(fetchStatus); }, [fetchStatus]);
 
   async function handleSavePmaDomain() {
     if (!pmaDomain.trim()) { toast.error("Domain girin"); return; }
@@ -663,7 +553,7 @@ function HostingStackTab() {
             </div>
             <p className="text-xs text-zinc-500">Container: <span className="font-mono text-zinc-300">{stack.olsContainer}</span></p>
             <p className="text-xs text-zinc-500">Servis UUID: <span className="font-mono text-zinc-300">{stack.serviceUuid}</span></p>
-            <p className="text-xs text-zinc-500">Bu container'da barındırılan site sayısı: <span className="text-zinc-300">{siteCount}</span></p>
+            <p className="text-xs text-zinc-500">Bu container&apos;da barındırılan site sayısı: <span className="text-zinc-300">{siteCount}</span></p>
           </div>
         ) : (
           <div className="rounded-lg border border-amber-500/20 bg-amber-500/5 px-4 py-3 text-xs text-amber-300">
@@ -717,7 +607,7 @@ function HostingStackTab() {
         {!loading && stack && (
           <div className="border-t border-border pt-4 space-y-2">
             <Label className={labelCls}>phpMyAdmin Domain</Label>
-            <p className="text-xs text-zinc-500 -mt-1">mysql'e bağlı phpMyAdmin servisine bu domain'i atar (Traefik label patch + redeploy).</p>
+            <p className="text-xs text-zinc-500 -mt-1">mysql&apos;e bağlı phpMyAdmin servisine bu domain&apos;i atar (Traefik label patch + redeploy).</p>
             <div className="flex gap-2">
               <Input value={pmaDomain} onChange={(e) => setPmaDomain(e.target.value)} placeholder="pma.alaniniz.com" className={`${inputCls} flex-1`} data-testid="pma-domain-input" />
               <Button onClick={handleSavePmaDomain} disabled={savingPma} variant="outline" className="border-white/10 text-zinc-300 hover:bg-white/5 gap-1.5" data-testid="pma-domain-save-btn">

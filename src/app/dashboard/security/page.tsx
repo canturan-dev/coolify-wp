@@ -72,6 +72,17 @@ function StatusBadge({ status }: { status: Scan["status"] }) {
   );
 }
 
+/** Bozuk/yarım kalmış findings JSON'u tüm sayfayı çökertmesin */
+function parseFindings(raw: string | null): Finding[] {
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
 function formatDate(iso: string): string {
   return new Date(iso).toLocaleString("tr-TR", { day: "2-digit", month: "2-digit", year: "2-digit", hour: "2-digit", minute: "2-digit" });
 }
@@ -106,7 +117,7 @@ export default function SecurityPage() {
     }
   }, []);
 
-  useEffect(() => { fetchData(); }, [fetchData]);
+  useEffect(() => { queueMicrotask(fetchData); }, [fetchData]);
 
   const runningSiteIds = new Set(scans.filter((s) => s.status === "running").map((s) => s.siteId));
   const anyRunning = runningSiteIds.size > 0;
@@ -297,7 +308,7 @@ export default function SecurityPage() {
         ) : (
           <div className={`${cardCls} overflow-hidden`} data-testid="security-scan-history">
             {scans.map((scan, i) => {
-              const findings: Finding[] = scan.findings ? JSON.parse(scan.findings) : [];
+              const findings = parseFindings(scan.findings);
               const isExpanded = expandedId === scan.id;
               return (
                 <div key={scan.id} className={i > 0 ? "border-t border-white/5" : ""}>

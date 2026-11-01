@@ -19,6 +19,11 @@ interface WpPlugin {
   description?: string;
 }
 
+/** WP-CLI'ye konumsal argüman olarak giden slug; "-" ile başlayan değerler
+ *  `--exec=<php>` / `--require=<dosya>` gibi global WP-CLI seçeneği olarak
+ *  yorumlanıp container'da keyfi PHP çalıştırılabiliyordu. */
+const WP_SLUG_RE = /^[A-Za-z0-9_][A-Za-z0-9_.-]*$/;
+
 async function getSite(id: string) {
   const [site] = await db.select().from(wpSite).where(eq(wpSite.id, id));
   return site ?? null;
@@ -81,7 +86,7 @@ export async function POST(
   if (!slug) return NextResponse.json({ error: "Eklenti slug gerekli" }, { status: 400 });
   // Slug validation: sadece WordPress plugin slug formatı (küçük harf, rakam, tire)
   const safeSlug = slug.trim().replace(/[^a-z0-9\-_]/gi, "");
-  if (!safeSlug) return NextResponse.json({ error: "Geçersiz eklenti slug" }, { status: 400 });
+  if (!safeSlug || !WP_SLUG_RE.test(safeSlug)) return NextResponse.json({ error: "Geçersiz eklenti slug" }, { status: 400 });
 
   const result = await runWpCliForSite(site, ["plugin", "install", safeSlug, "--activate"]);
   if (result.code !== 0)
@@ -116,6 +121,8 @@ export async function PATCH(
     slug: string;
     action: "activate" | "deactivate" | "update";
   };
+  if (typeof slug !== "string" || !WP_SLUG_RE.test(slug))
+    return NextResponse.json({ error: "Geçersiz eklenti slug" }, { status: 400 });
 
   const cmdMap = {
     activate: ["plugin", "activate", slug],
@@ -123,7 +130,7 @@ export async function PATCH(
     update: ["plugin", "update", slug],
   };
 
-  const cmd = cmdMap[action];
+  const cmd = Object.hasOwn(cmdMap, action) ? cmdMap[action] : undefined;
   if (!cmd) return NextResponse.json({ error: "Geçersiz işlem" }, { status: 400 });
 
   const result = await runWpCliForSite(site, cmd);
@@ -157,6 +164,8 @@ export async function DELETE(
 
   const { slug } = (await req.json()) as { slug: string };
   if (!slug) return NextResponse.json({ error: "Eklenti slug gerekli" }, { status: 400 });
+  if (typeof slug !== "string" || !WP_SLUG_RE.test(slug))
+    return NextResponse.json({ error: "Geçersiz eklenti slug" }, { status: 400 });
 
   await runWpCliForSite(site, ["plugin", "deactivate", slug]);
 

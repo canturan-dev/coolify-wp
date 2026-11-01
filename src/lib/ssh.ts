@@ -12,6 +12,14 @@ export const PleskConnectionSchema = z.object({
 
 export type PleskConnection = z.infer<typeof PleskConnectionSchema>;
 
+/** Tek tırnak bağlamı için shell escape (uzak sunucudan gelen path'ler için) */
+function shq(s: string): string {
+  return `'${s.replace(/'/g, `'\\''`)}'`;
+}
+
+/** Docker container adı doğrulaması — config/env'den gelen adın shell'e güvenle verilebilmesi için */
+const CONTAINER_NAME_RE = /^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/;
+
 export interface WordPressSite {
   domain: string;
   path: string;
@@ -52,7 +60,7 @@ export async function listWordPressSites(conn: PleskConnection): Promise<WordPre
     for (const configPath of configPaths) {
       try {
         const { stdout: configContent } = await ssh.execCommand(
-          `cat "${configPath}"`
+          `cat ${shq(configPath)}`
         );
 
         const dbName = configContent.match(/DB_NAME['"]\s*,\s*['"]([^'"]+)/)?.[1] ?? "";
@@ -145,9 +153,11 @@ export async function exportSiteFiles(
     await safeLog(`Dosya arşivi oluşturuluyor: ${sitePath}/wp-content → ${remoteTempPath}`);
     // wp-config.php HER ZAMAN hariç tutulur — Coolify kendi wp-config.php'sini üretir,
     // Plesk'teki wp-config.php eski DB bilgilerini içerir ve ezerse WP bağlanamaz.
+    // NOT: GNU tar'da --exclude seçenekleri dosya argümanlarından ÖNCE gelmeli —
+    // sonra yazıldığında (pozisyonel) etkisiz kalıyor ve wp-config.php arşive giriyordu.
     const tarRes = await ssh.execCommand(
-      `tar -czf '${remoteTempPath}' -C '${sitePath}' ./wp-content --exclude='./wp-config.php' 2>/dev/null || ` +
-      `tar -czf '${remoteTempPath}' -C '${sitePath}' . --exclude='*.log' --exclude='./wp-config.php' --exclude='./.htaccess' 2>/dev/null`
+      `tar -czf '${remoteTempPath}' --exclude='./wp-config.php' -C ${shq(sitePath)} ./wp-content 2>/dev/null || ` +
+      `tar -czf '${remoteTempPath}' --exclude='*.log' --exclude='./wp-config.php' --exclude='./.htaccess' -C ${shq(sitePath)} . 2>/dev/null`
     );
     if (tarRes.stderr && tarRes.code !== 0) {
       await safeLog(`tar çıkış kodu: ${tarRes.code} — ${tarRes.stderr.slice(0, 200)}`);
@@ -236,10 +246,13 @@ export async function connectCoolifyServerSSH(
   return ssh;
 }
 
+// OPENSSH / RSA / EC / PKCS#8 ("BEGIN PRIVATE KEY") formatlarının hepsini kabul et
+const PRIVATE_KEY_RE = /-----BEGIN (OPENSSH |RSA |EC |DSA |ENCRYPTED )?PRIVATE KEY-----/;
+
 function resolvePrivateKey(value: string): string {
   // 1) Raw key (multiline or escaped-newline) support.
   const rawCandidate = value.replace(/\\n/g, "\n").trim();
-  if (rawCandidate.includes("BEGIN OPENSSH PRIVATE KEY") || rawCandidate.includes("BEGIN RSA PRIVATE KEY")) {
+  if (PRIVATE_KEY_RE.test(rawCandidate)) {
     return rawCandidate;
   }
 
@@ -249,7 +262,7 @@ function resolvePrivateKey(value: string): string {
 
   try {
     const decoded = Buffer.from(padded, "base64").toString("utf8").replace(/\\n/g, "\n").trim();
-    if (decoded.includes("BEGIN OPENSSH PRIVATE KEY") || decoded.includes("BEGIN RSA PRIVATE KEY")) {
+    if (PRIVATE_KEY_RE.test(decoded)) {
       return decoded;
     }
   } catch {
@@ -306,16 +319,9 @@ export function siteDbName(domain: string): string {
   return "wp_" + domain.replace(/[^a-z0-9]/gi, "_").toLowerCase().slice(0, 60);
 }
 
-function sharedMysqlContainer(): string {
-  // Sync helper — sadece çok basit senaryolar için (config'e erişemeyen).
-  // ÖNEMLI: `docker exec {name}` için genellikle bunu KULLANMAYIN;
-  // Coolify redeploy'da container adları değişebilir. Bunun yerine
-  // `resolveSharedMysqlContainer(ssh, serviceUuid)` async helper'ını kullanın.
-  const c = process.env.SHARED_MYSQL_CONTAINER;
-  if (!c) throw new Error("SHARED_MYSQL_CONTAINER ayarlanmamış. Ayarlar sayfasından yapılandırın.");
-  return c;
-}
-
+// NOT: Eski senkron `sharedMysqlContainer()` (sadece env okuyan, DB config'i ve
+// redeploy sonrası değişen container adını yok sayan) helper kaldırıldı — hiçbir
+// yerde kullanılmıyordu; tek doğru yol `resolveSharedMysqlContainer(ssh, serviceUuid)`.
 async function sharedMysqlContainerAsync(): Promise<string> {
   const cfg = await getConfig();
   const c = cfg.mysqlContainer || process.env.SHARED_MYSQL_CONTAINER;
@@ -341,10 +347,10 @@ export async function resolveSharedMysqlContainer(
   ssh: NodeSSH,
   serviceUuid?: string
 ): Promise<string> {
-  let container = await sharedMysqlContainerAsync().catch(() => "");
+  const container = await sharedMysqlContainerAsync().catch(() => "");
 
-  // Kayıtlı ad RUNNING mı?
-  if (container) {
+  // Kayıtlı ad RUNNING mı? (Geçersiz karakter içeren ad shell'e hiç verilmez)
+  if (container && CONTAINER_NAME_RE.test(container)) {
     const check = await ssh.execCommand(`docker inspect -f '{{.State.Running}}' ${container} 2>/dev/null`);
     if (check.code === 0 && check.stdout.trim() === "true") return container;
   }
@@ -408,14 +414,20 @@ export async function setupSharedMysqlDatabase(
 
     await safeLog(`Shared MySQL'de veritabanı oluşturuluyor: ${dbName} (container: ${container})`);
     const wpPass = (cfg.mysqlPassword || process.env.SHARED_MYSQL_PASSWORD) ?? "";
+    // Shell/SQL injection koruması: DB adı yalnızca [a-zA-Z0-9_-], kullanıcı sanitize,
+    // parolalar önce SQL (tek tırnak) sonra shell çift-tırnak bağlamı için escape edilir.
+    if (!/^[a-zA-Z0-9_-]+$/.test(dbName)) throw new Error(`Geçersiz DB adı: "${dbName}"`);
+    const safeWpUser = sanitizeDbId(wpUser, "DB kullanıcı adı");
+    const sqlWpPass = wpPass.replace(/\\/g, "\\\\").replace(/'/g, "\\'").replace(/[\\"$`]/g, "\\$&");
+    const escapedRootPass = rootPass.replace(/'/g, "'\\''");
     const sql = [
       `CREATE DATABASE IF NOT EXISTS \\\`${dbName}\\\`;`,
-      `CREATE USER IF NOT EXISTS '${wpUser}'@'%' IDENTIFIED BY '${wpPass}';`,
-      `GRANT ALL PRIVILEGES ON \\\`${dbName}\\\`.* TO '${wpUser}'@'%';`,
+      `CREATE USER IF NOT EXISTS '${safeWpUser}'@'%' IDENTIFIED BY '${sqlWpPass}';`,
+      `GRANT ALL PRIVILEGES ON \\\`${dbName}\\\`.* TO '${safeWpUser}'@'%';`,
       `FLUSH PRIVILEGES;`,
     ].join(" ");
     const { code, stderr } = await ssh.execCommand(
-      `docker exec ${container} ${await resolveMysqlClient(ssh, container)} -uroot -p'${rootPass}' -e "${sql}"`
+      `docker exec ${container} ${await resolveMysqlClient(ssh, container)} -uroot -p'${escapedRootPass}' -e "${sql}"`
     );
     if (code !== 0) throw new Error(`DB oluşturma hatası (exit ${code}): ${stderr}`);
     await safeLog(`Veritabanı hazır: ${dbName}`);
@@ -504,10 +516,12 @@ async function waitForMySQL(
   creds: { dbUser: string; dbPass: string; dbName: string },
   maxAttempts = 24
 ): Promise<void> {
+  const safeUser = creds.dbUser.replace(/'/g, "'\\''");
+  const safePass = creds.dbPass.replace(/'/g, "'\\''");
   for (let i = 0; i < maxAttempts; i++) {
     const client = await resolveMysqlClient(ssh, container).catch(() => "mysql");
     const { code } = await ssh.execCommand(
-      `timeout 10s docker exec ${container} ${client} -u'${creds.dbUser}' -p'${creds.dbPass}' -e 'SELECT 1' 2>/dev/null`
+      `timeout 10s docker exec ${container} ${client} -u'${safeUser}' -p'${safePass}' -e 'SELECT 1' 2>/dev/null`
     );
     if (code === 0) return;
     await new Promise((r) => setTimeout(r, 5000));
@@ -672,9 +686,11 @@ export async function updateWordPressUrls(
       await safeLog(`Domain değişmedi ('${oldDomain}'), URL güncelleme adımı atlanıyor.`);
       return;
     }
-    // SQL injection koruması: domain değerleri tek-tırnak escape
-    const safeOld = oldDomain.replace(/\\/g, "\\\\").replace(/'/g, "\\'");
-    const safeNew = newDomain.replace(/\\/g, "\\\\").replace(/'/g, "\\'");
+    // SQL injection koruması: domain değerleri tek-tırnak escape, ardından
+    // (komut shell çift-tırnak içinde) shell özel karakterleri escape
+    const shDq = (s: string) => s.replace(/[\\"$`]/g, "\\$&");
+    const safeOld = shDq(oldDomain.replace(/\\/g, "\\\\").replace(/'/g, "\\'"));
+    const safeNew = shDq(newDomain.replace(/\\/g, "\\\\").replace(/'/g, "\\'"));
     const safeTable = sanitizeTablePrefix(tablePrefix) + "options";
     const safeUser = sanitizeDbId(creds.dbUser, "DB kullanıcı");
     const safeName = sanitizeDbId(creds.dbName, "DB adı");
@@ -683,7 +699,9 @@ export async function updateWordPressUrls(
     const client = await resolveMysqlClient(ssh, mysqlContainer).catch(() => "mysql");
     const { code, stderr, stdout } = await ssh.execCommand(
       `docker exec ${mysqlContainer} ${client} -u'${safeUser}' -p'${escapedPass}' '${safeName}' -e ` +
-      `"UPDATE \`${safeTable}\` SET option_value=REPLACE(option_value,'${safeOld}','${safeNew}') WHERE option_name IN ('siteurl','home');"` 
+      // Backtick shell çift-tırnak içinde komut ikamesi (command substitution) olur —
+      // tablo adı boşalıp SQL sözdizimi hatasına yol açıyordu; `\`` olarak escape ediliyor.
+      `"UPDATE \\\`${safeTable}\\\` SET option_value=REPLACE(option_value,'${safeOld}','${safeNew}') WHERE option_name IN ('siteurl','home');"` 
     );
     if (code !== 0 && code !== null) {
       throw new Error(`URL güncelleme hatası (exit ${code}): ${stderr || stdout}`);
@@ -709,7 +727,7 @@ export async function detectTablePrefix(
     try {
       const configPath = sitePath.replace(/\/?$/, "/") + "wp-config.php";
       await safeLog(`wp-config.php okunuyor: ${configPath}`);
-      const { stdout } = await ssh.execCommand(`cat '${configPath}' 2>/dev/null`);
+      const { stdout } = await ssh.execCommand(`cat ${shq(configPath)} 2>/dev/null`);
       if (!stdout.trim()) {
         await safeLog(`wp-config.php bulunamadı veya boş, varsayılan prefix kullanılıyor: wp_`);
         return "wp_";
@@ -738,9 +756,12 @@ export async function detectTablePrefix(
 export async function testConnection(conn: PleskConnection): Promise<boolean> {
   try {
     const ssh = await connectSsh(conn);
-    await ssh.execCommand("echo ok");
-    ssh.dispose();
-    return true;
+    try {
+      const res = await ssh.execCommand("echo ok");
+      return res.stdout.trim() === "ok";
+    } finally {
+      ssh.dispose();
+    }
   } catch {
     return false;
   }

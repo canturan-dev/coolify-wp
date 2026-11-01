@@ -42,7 +42,7 @@ export default function BulkUpdatesPage() {
     }
   }, []);
 
-  useEffect(() => { fetchData(); }, [fetchData]);
+  useEffect(() => { queueMicrotask(fetchData); }, [fetchData]);
 
   const totalCore = rows.reduce((s, r) => s + r.core, 0);
   const totalPlugins = rows.reduce((s, r) => s + r.plugins, 0);
@@ -56,7 +56,7 @@ export default function BulkUpdatesPage() {
   const toggle = (id: string) => {
     setSelected((prev) => {
       const s = new Set(prev);
-      s.has(id) ? s.delete(id) : s.add(id);
+      if (s.has(id)) s.delete(id); else s.add(id);
       return s;
     });
   };

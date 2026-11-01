@@ -1,19 +1,22 @@
 export const dynamic = "force-dynamic";
 
-import { auth } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { siteMonitor, wpSite } from "@/lib/db/schema";
 import { checkSite } from "@/lib/site-monitor";
 import { eq, desc } from "drizzle-orm";
-import { headers } from "next/headers";
 import { NextResponse } from "next/server";
+import { requireAuth, requirePermission, HttpError } from "@/lib/rbac";
 
 type Ctx = { params: Promise<{ siteId: string }> };
 
 /** Belirli bir sitenin son monitor kaydını döner */
 export async function GET(_req: Request, { params }: Ctx) {
-  const session = await auth.api.getSession({ headers: await headers() });
-  if (!session) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  try {
+    requirePermission(await requireAuth(), "read");
+  } catch (e) {
+    if (e instanceof HttpError) return NextResponse.json({ error: e.message }, { status: e.status });
+    throw e;
+  }
 
   const { siteId } = await params;
   const [latest] = await db
@@ -38,8 +41,12 @@ export async function GET(_req: Request, { params }: Ctx) {
 
 /** Belirli bir siteyi manuel kontrol eder */
 export async function POST(_req: Request, { params }: Ctx) {
-  const session = await auth.api.getSession({ headers: await headers() });
-  if (!session) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  try {
+    requirePermission(await requireAuth(), "monitor.write");
+  } catch (e) {
+    if (e instanceof HttpError) return NextResponse.json({ error: e.message }, { status: e.status });
+    throw e;
+  }
 
   const { siteId } = await params;
 
@@ -51,7 +58,11 @@ export async function POST(_req: Request, { params }: Ctx) {
 
   if (!site) return NextResponse.json({ error: "Site bulunamadı" }, { status: 404 });
 
-  await checkSite(site);
+  try {
+    await checkSite(site);
+  } catch (err) {
+    return NextResponse.json({ error: err instanceof Error ? err.message : "Kontrol başarısız" }, { status: 500 });
+  }
 
   // En güncel kaydı geri döndür
   const [updated] = await db
@@ -70,5 +81,6 @@ export async function POST(_req: Request, { params }: Ctx) {
     .orderBy(desc(siteMonitor.checkedAt))
     .limit(1);
 
-  return NextResponse.json(updated ?? { error: "Kontrol başarısız" });
+  if (!updated) return NextResponse.json({ error: "Kontrol başarısız" }, { status: 500 });
+  return NextResponse.json(updated);
 }

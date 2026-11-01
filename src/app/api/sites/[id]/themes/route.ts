@@ -18,6 +18,11 @@ interface WpTheme {
   title?: string;
 }
 
+/** WP-CLI'ye konumsal argüman olarak giden slug; "-" ile başlayan değerler
+ *  `--exec=<php>` / `--require=<dosya>` gibi global WP-CLI seçeneği olarak
+ *  yorumlanıp container'da keyfi PHP çalıştırılabiliyordu. */
+const WP_SLUG_RE = /^[A-Za-z0-9_][A-Za-z0-9_.-]*$/;
+
 async function getSite(id: string) {
   const [site] = await db.select().from(wpSite).where(eq(wpSite.id, id));
   return site ?? null;
@@ -80,6 +85,10 @@ export async function PATCH(
     slug: string;
     action: "activate" | "update";
   };
+  if (typeof slug !== "string" || !WP_SLUG_RE.test(slug))
+    return NextResponse.json({ error: "Geçersiz tema slug" }, { status: 400 });
+  if (action !== "activate" && action !== "update")
+    return NextResponse.json({ error: "Geçersiz işlem" }, { status: 400 });
 
   const cmd = action === "activate"
     ? ["theme", "activate", slug]

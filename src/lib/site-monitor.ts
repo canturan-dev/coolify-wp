@@ -1,6 +1,7 @@
 import { db } from "@/lib/db";
 import { siteMonitor, wpSite } from "@/lib/db/schema";
-import { eq, desc, lt } from "drizzle-orm";import { randomBytes } from "crypto";
+import { eq, desc, lt, gte, and } from "drizzle-orm";
+import { randomBytes } from "crypto";
 import { sendAlert } from "@/lib/alerts";
 
 const SLOW_THRESHOLD_MS = 3000;
@@ -17,11 +18,17 @@ export async function checkSite(site: { id: string; domain: string }) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
 
-    const res = await fetch(url, {
+    let res = await fetch(url, {
       method: "HEAD",
       signal: controller.signal,
       redirect: "follow",
     });
+    // Bazı sunucular/eklentiler HEAD'i desteklemiyor (405/501) — site aslında
+    // ayakta olduğu halde "down" sayılmasın diye GET ile tekrar dene.
+    if (res.status === 405 || res.status === 501) {
+      res = await fetch(url, { method: "GET", signal: controller.signal, redirect: "follow" });
+      res.body?.cancel().catch(() => {});
+    }
     clearTimeout(timer);
 
     statusCode = res.status;
@@ -113,7 +120,7 @@ export async function getRecentMonitorData(siteId: string, hours = 24) {
   return db
     .select()
     .from(siteMonitor)
-    .where(eq(siteMonitor.siteId, siteId))
+    .where(and(eq(siteMonitor.siteId, siteId), gte(siteMonitor.checkedAt, since)))
     .orderBy(siteMonitor.checkedAt);
 }
 

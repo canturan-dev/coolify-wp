@@ -1,4 +1,4 @@
-import { google } from "googleapis";
+import { google, type drive_v3 } from "googleapis";
 import { createReadStream, createWriteStream } from "fs";
 import { stat } from "fs/promises";
 import { db } from "@/lib/db";
@@ -173,17 +173,27 @@ export interface DriveBackupFile {
 export async function listBackupFolderFiles(): Promise<DriveBackupFile[]> {
   const drive = await getDriveClient();
   const folderId = await getOrCreateFolder(drive);
-  const res = await withTimeout(
-    drive.files.list({
-      q: `'${folderId}' in parents and trashed=false`,
-      fields: "files(id,name,createdTime,size,webViewLink)",
-      orderBy: "createdTime desc",
-      pageSize: 1000,
-      spaces: "drive",
-    }, { timeout: DRIVE_METADATA_TIMEOUT_MS }),
-    DRIVE_METADATA_TIMEOUT_MS, "Drive yedek klasörü listeleme"
-  );
-  return (res.data.files ?? []).map((f) => ({
+  // Sayfalama: 1000'den fazla dosya varsa sonraki sayfalar da okunur
+  // (önceden sadece ilk sayfa okunuyor, eski yedekler hiç görünmüyordu).
+  const allFiles: drive_v3.Schema$File[] = [];
+  let pageToken: string | undefined;
+  for (let page = 0; page < 50; page++) {
+    const res = await withTimeout(
+      drive.files.list({
+        q: `'${folderId}' in parents and trashed=false`,
+        fields: "nextPageToken,files(id,name,createdTime,size,webViewLink)",
+        orderBy: "createdTime desc",
+        pageSize: 1000,
+        spaces: "drive",
+        pageToken,
+      }, { timeout: DRIVE_METADATA_TIMEOUT_MS }),
+      DRIVE_METADATA_TIMEOUT_MS, "Drive yedek klasörü listeleme"
+    );
+    allFiles.push(...(res.data.files ?? []));
+    pageToken = res.data.nextPageToken ?? undefined;
+    if (!pageToken) break;
+  }
+  return allFiles.map((f) => ({
     fileId: f.id!,
     name: f.name!,
     createdTime: f.createdTime!,
@@ -321,7 +331,8 @@ export async function downloadFromDriveToFile(
         }
       }
     });
-    readStream.on("error", reject);
+    // Okuma hatasında yazma akışı da kapatılsın (dosya tanıtıcısı sızmasın)
+    readStream.on("error", (err) => { writeStream.destroy(); reject(err); });
     writeStream.on("error", reject);
     writeStream.on("finish", resolve);
     readStream.pipe(writeStream);

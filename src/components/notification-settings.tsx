@@ -62,7 +62,7 @@ export function NotificationSettings() {
     }
   }, []);
 
-  useEffect(() => { fetchCfg(); }, [fetchCfg]);
+  useEffect(() => { queueMicrotask(fetchCfg); }, [fetchCfg]);
 
   async function save() {
     setSaving(true);
@@ -111,7 +111,7 @@ export function NotificationSettings() {
         <div>
           <p className="overline mb-2">Uyarı Kanalları · Alerts</p>
           <h2 className="text-lg font-bold font-[family-name:var(--font-heading)]">Bildirimler</h2>
-          <p className="text-xs text-zinc-500 mt-1">Sistem olaylarını Telegram / Discord / Slack'e gönder</p>
+          <p className="text-xs text-zinc-500 mt-1">Sistem olaylarını Telegram / Discord / Slack&apos;e gönder</p>
         </div>
         <Button variant="outline" size="sm" onClick={sendTest} disabled={testing} className="h-8 text-xs border-white/10" data-testid="test-notification-btn">
           {testing ? <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" /> : <Send className="h-3.5 w-3.5 mr-1.5" strokeWidth={1.5} />}
