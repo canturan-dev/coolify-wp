@@ -84,6 +84,8 @@
   --chart-4: hsl(258 90% 66%);
   --chart-5: hsl(0 84% 60%);
   --radius: 0.375rem;
+  --font-sans: "Manrope Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono Variable", ui-monospace, monospace;
   --font-heading: "Cabinet Grotesk", var(--font-sans), sans-serif;
   --sidebar: hsl(240 10% 4%);
   --sidebar-foreground: hsl(0 0% 98%);
