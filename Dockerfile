@@ -46,6 +46,10 @@ COPY --from=builder --chown=nextjs:nodejs /app/drizzle ./drizzle
 # aksi halde ilk yazma denemesi root sahipliği yüzünden EACCES ile başarısız olur.
 RUN mkdir -p /app/data/backups && chown -R nextjs:nodejs /app/data
 
+# Guvenlik: sistem paketleri guncellenir; calisma aninda gerekmeyen npm/corepack/yarn imajdan cikarilir
+RUN apk upgrade --no-cache \
+ && rm -rf /usr/local/lib/node_modules /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack /usr/local/bin/yarn /usr/local/bin/yarnpkg /opt/yarn-*
+
 USER nextjs
 
 EXPOSE 3000
