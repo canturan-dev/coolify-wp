@@ -56,4 +56,10 @@ EXPOSE 3000
 ENV PORT=3000
 ENV HOSTNAME="0.0.0.0"
 
+# Canlilik kontrolu: surec HTTP'ye yanit veriyorsa (durum kodu ne olursa olsun)
+# saglikli sayilir; yonlendirme izlenmez. Imajda npm/curl yok, bu yuzden node
+# kullanilir. start-period 90s: acilista DB beklenir ve migration calisir.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=90s --retries=3 \
+  CMD node -e "fetch('http://127.0.0.1:'+(process.env.PORT||3000)+'/',{redirect:'manual'}).then(()=>process.exit(0)).catch(()=>process.exit(1))"
+
 CMD ["node", "server.js"]

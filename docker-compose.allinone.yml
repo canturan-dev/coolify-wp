@@ -93,6 +93,15 @@ services:
       - MYSQL_PASSWORD=${MYSQL_PASSWORD}
     volumes:
       - coolwp-mysqldata:/var/lib/mysql
+    # Canlilik kontrolu: sifre verilmez; "Access denied" yaniti da sunucunun
+    # ayakta oldugunu gosterir (mysqladmin bu durumda 0 doner). start_period
+    # 90s: bos volume ile ilk kurulum ~35-40 sn suruyor.
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "--connect-timeout=4"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 90s
     restart: unless-stopped
 
   redis:
@@ -100,6 +109,14 @@ services:
     command: ["redis-server", "--requirepass", "${REDIS_PASSWORD}"]
     volumes:
       - coolwp-redisdata:/data
+    # Canlilik kontrolu: sifre verilmez; requirepass yuzunden donen NOAUTH
+    # hatasi da sunucunun yanit verdigini gosterir.
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -h 127.0.0.1 ping 2>&1 | grep -qE 'PONG|NOAUTH|LOADING|BUSY'"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 40s
     restart: unless-stopped
 
   phpmyadmin:
@@ -110,6 +127,14 @@ services:
       - UPLOAD_LIMIT=128M
     depends_on:
       - mysql
+    # Canlilik kontrolu: Apache herhangi bir HTTP yaniti veriyorsa saglikli
+    # (-f/-L yok). Statik robots.txt istenir ki PHP oturumu acilmasin.
+    healthcheck:
+      test: ["CMD-SHELL", "curl -s -o /dev/null --noproxy '*' --max-time 4 http://127.0.0.1:80/robots.txt || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 40s
     restart: unless-stopped
 
   # Tüm WordPress siteleri burada çalışır (Paylaşımlı Hosting Container).
