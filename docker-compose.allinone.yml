@@ -117,7 +117,10 @@ services:
   # docker" bloğuna native config satırları eklenerek oluşturulur (domain.sh
   # değil — resmi imajda o script yok).
   openlitespeed:
-    image: litespeedtech/openlitespeed:1.8.5-lsphp83
+    # Resmi imaj (1.8.5-lsphp83) uzerine sistem paketi guncellemesi; bkz.
+    # docker/openlitespeed/Dockerfile.
+    build:
+      context: ./docker/openlitespeed
     depends_on:
       - mysql
       - redis
