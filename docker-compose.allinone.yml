@@ -70,7 +70,9 @@ services:
     restart: unless-stopped
 
   db:
-    image: postgres:16-alpine
+    # postgres:16-alpine + apk yamalari + guncel Go ile derlenmis gosu
+    build:
+      context: ./docker/postgres
     environment:
       - POSTGRES_USER=coolwp
       - POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
@@ -86,7 +88,9 @@ services:
     restart: unless-stopped
 
   mysql:
-    image: mysql:8
+    # mysql:8 + sistem yamalari, guncel gosu, mysqlsh kaldirildi
+    build:
+      context: ./docker/mysql
     environment:
       - MYSQL_ROOT_PASSWORD=${MYSQL_ROOT_PASSWORD}
       - MYSQL_USER=${MYSQL_USER}
