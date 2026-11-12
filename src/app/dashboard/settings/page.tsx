@@ -225,7 +225,7 @@ export default function SettingsPage() {
         {/* ── Coolify ── */}
         <TabsContent value="coolify">
           <div className={cardCls}>
-            <SectionHeader icon={ServerIcon} title="Coolify Bağlantısı" sub="API URL ve token ile Coolify'a erişin — yeni site oluştururken domain routing ve phpMyAdmin domain atama için gerekli" />
+            <SectionHeader icon={ServerIcon} title="Coolify Bağlantısı" sub="API URL ve token ile Coolify'a erişin — yeni site oluştururken domain routingiçin gerekli" />
             <div className="p-5 space-y-4">
               {loadingConfig ? <div className="h-32 animate-pulse bg-white/5 rounded-lg" /> : (
                 <>
@@ -487,8 +487,6 @@ function HostingStackTab() {
     serviceUuid: "", serverUuid: "", coolifyServerIp: "",
     mysqlRootPassword: "", mysqlUser: "", mysqlPassword: "",
   });
-  const [pmaDomain, setPmaDomain] = useState("");
-  const [savingPma, setSavingPma] = useState(false);
 
   const fetchStatus = useCallback(async () => {
     setLoading(true);
@@ -497,28 +495,10 @@ function HostingStackTab() {
       const d = await res.json() as { configured: boolean; stack: typeof stack; siteCount: number };
       setStack(d.configured ? d.stack : null);
       setSiteCount(d.siteCount ?? 0);
-      setPmaDomain(d.stack?.pmaDomain ?? "");
     } finally { setLoading(false); }
   }, []);
 
   useEffect(() => { queueMicrotask(fetchStatus); }, [fetchStatus]);
-
-  async function handleSavePmaDomain() {
-    if (!pmaDomain.trim()) { toast.error("Domain girin"); return; }
-    setSavingPma(true);
-    try {
-      const res = await fetch("/api/hosting-stack", {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "set-pma-domain", domain: pmaDomain.trim() }),
-      });
-      const d = await res.json() as { ok?: boolean; error?: string };
-      if (!res.ok || !d.ok) throw new Error(d.error ?? "Kaydedilemedi");
-      toast.success("phpMyAdmin domain'i ayarlandı, servis yeniden deploy ediliyor");
-      fetchStatus();
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Hata");
-    } finally { setSavingPma(false); }
-  }
 
   async function handleConnect() {
     if (!form.serviceUuid || !form.serverUuid || !form.coolifyServerIp || !form.mysqlRootPassword || !form.mysqlUser || !form.mysqlPassword) {
@@ -604,23 +584,6 @@ function HostingStackTab() {
           </>
         )}
 
-        {!loading && stack && (
-          <div className="border-t border-border pt-4 space-y-2">
-            <Label className={labelCls}>phpMyAdmin Domain</Label>
-            <p className="text-xs text-zinc-500 -mt-1">mysql&apos;e bağlı phpMyAdmin servisine bu domain&apos;i atar (Traefik label patch + redeploy).</p>
-            <div className="flex gap-2">
-              <Input value={pmaDomain} onChange={(e) => setPmaDomain(e.target.value)} placeholder="pma.alaniniz.com" className={`${inputCls} flex-1`} data-testid="pma-domain-input" />
-              <Button onClick={handleSavePmaDomain} disabled={savingPma} variant="outline" className="border-white/10 text-zinc-300 hover:bg-white/5 gap-1.5" data-testid="pma-domain-save-btn">
-                {savingPma ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : "Kaydet"}
-              </Button>
-            </div>
-            {stack.pmaDomain && (
-              <p className="text-xs text-zinc-500">
-                Aktif: <a href={`https://${stack.pmaDomain}`} target="_blank" rel="noreferrer" className="text-blue-400 hover:underline font-mono">{stack.pmaDomain}</a>
-              </p>
-            )}
-          </div>
-        )}
       </div>
     </div>
   );

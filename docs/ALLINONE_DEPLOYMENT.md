@@ -9,7 +9,6 @@ Coolify'ın "Environment Variables" sekmesinden girin:
 | `POSTGRES_PASSWORD`           | Panelin kendi DB şifresi                                              | Rastgele güçlü şifre üretin                       |
 | `BETTER_AUTH_SECRET`          | Auth imzalama anahtarı                                                | `openssl rand -base64 32`                         |
 | `PANEL_URL`                   | Panelin erişileceği URL                                                | `https://panel.alaniniz.com`                      |
-| `PMA_URL`                     | phpMyAdmin'in erişileceği URL                                          | `https://pma.alaniniz.com`                        |
 | `MYSQL_ROOT_PASSWORD`         | Shared MySQL root şifresi                                              | Rastgele güçlü şifre üretin                       |
 | `MYSQL_USER` / `MYSQL_PASSWORD` | WordPress siteleri için DB kullanıcısı                               | Örn. `coolwp_wp` / rastgele şifre                 |
 | `REDIS_PASSWORD`              | Shared Redis şifresi                                                   | Rastgele güçlü şifre üretin                       |
@@ -22,8 +21,7 @@ Coolify'ın "Environment Variables" sekmesinden girin:
 
 ## Deploy sonrası adımlar
 
-1. Coolify UI'da bu kaynağın **app** servisine `PANEL_URL` ile aynı domain'i,
-   **phpmyadmin** servisine `PMA_URL` ile aynı domain'i atayın.
+1. Coolify UI'da bu kaynağın **app** servisine `PANEL_URL` ile aynı domain'i atayın.
 2. `openlitespeed` servisine **hiçbir domain atamayın** — WordPress site
    domain'leri panel arayüzünden otomatik eklenecek.
 3. Panel URL'ine gidip `/setup` üzerinden ilk admin hesabınızı oluşturun.
@@ -41,6 +39,5 @@ Coolify'ın "Environment Variables" sekmesinden girin:
 - Bu stack'i **ayrı bir Coolify projesinde test edin** — mevcut canlı
   sitelerinize dokunmaz, sadece siz "taşı" dediğinizde o spesifik site
   taşınır (eski container silinmez, sadece durdurulur — geri alınabilir).
-- phpMyAdmin internet üzerinden erişilebilir olacağından, mutlaka güçlü bir
-  MySQL şifresi kullanın. Ekstra güvenlik için Coolify'ın domain ayarlarından
-  bu servise IP kısıtlaması veya temel kimlik doğrulama eklemeniz önerilir.
+- phpMyAdmin güvenlik açıkları nedeniyle stack'ten kaldırıldı; MySQL'e
+  yalnızca panel ve WordPress container'ları iç ağdan erişir.

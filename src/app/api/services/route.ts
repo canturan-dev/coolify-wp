@@ -14,7 +14,6 @@ const SERVICE_META: Record<
   openlitespeed: { label: "OpenLiteSpeed", desc: "Web sunucusu — tüm WordPress siteleri", restartable: true, order: 1 },
   mysql: { label: "MySQL", desc: "WordPress veritabanları", restartable: true, order: 2 },
   redis: { label: "Redis", desc: "Nesne önbelleği", restartable: true, order: 3 },
-  phpmyadmin: { label: "phpMyAdmin", desc: "Veritabanı yönetim arayüzü", restartable: true, order: 4 },
   app: { label: "CoolWP Panel", desc: "Bu yönetim paneli (buradan yeniden başlatılamaz)", restartable: false, order: 5 },
   db: { label: "Panel PostgreSQL", desc: "Panelin kendi veritabanı (buradan yeniden başlatılamaz)", restartable: false, order: 6 },
 };

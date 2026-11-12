@@ -780,64 +780,6 @@ export async function checkDomainDns(domain: string, expectedIp: string): Promis
   }
 }
 
-/**
- * phpMyAdmin servisine panel üzerinden domain ataması yapar. Daha önce atanmış
- * bir domain varsa yenisiyle DEĞİŞTİRİLİR (append değil — PMA'ya tek domain yeter).
- * Servis adı docker-compose.allinone.yml'de "phpmyadmin" olarak sabit.
- */
-const PMA_TRAEFIK_SERVICE = "coolwp-pma";
-
-export async function setPhpMyAdminDomain(stack: HostingStackInfo, domain: string): Promise<void> {
-  return withRoutingLock(() => setPhpMyAdminDomainImpl(stack, domain));
-}
-
-async function setPhpMyAdminDomainImpl(stack: HostingStackInfo, domain: string): Promise<void> {
-  const resolved = await ensureResourceType(stack);
-
-  if (resolved.resourceType === "application") {
-    const app = await getApplication<{ docker_compose_domains?: unknown }>(resolved.serviceUuid);
-    const domainsMap = parseComposeDomains(app.docker_compose_domains);
-    domainsMap.phpmyadmin = { ...(domainsMap.phpmyadmin ?? {}), domain: `https://${domain}` };
-    await patchApplication(resolved.serviceUuid, { docker_compose_domains: withRequiredNames(domainsMap) });
-    await restartApplication(resolved.serviceUuid);
-  } else {
-    const serviceUuid = resolved.serviceUuid;
-    const svcData = await coolifyFetch<{ docker_compose_raw?: string }>(`/services/${serviceUuid}`);
-    const raw = svcData.docker_compose_raw ?? "";
-    if (!raw) throw new Error("Hosting stack docker_compose_raw boş");
-
-    const { yaml, wasBase64 } = decodeComposeRaw(raw);
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const compose = YAML.load(yaml) as Record<string, any>;
-    const pmaSvc = compose?.services?.phpmyadmin;
-    if (!pmaSvc) throw new Error("Compose'da phpmyadmin servisi bulunamadı");
-
-    const labels: string[] = labelsToArray(pmaSvc.labels).filter(
-      (l: string) => !l.includes(`routers.${PMA_TRAEFIK_SERVICE}.`) && !l.includes(`services.${PMA_TRAEFIK_SERVICE}.`)
-    );
-
-    labels.push(
-      "traefik.enable=true",
-      `traefik.http.routers.${PMA_TRAEFIK_SERVICE}.rule=Host(\`${domain}\`)`,
-      `traefik.http.routers.${PMA_TRAEFIK_SERVICE}.entrypoints=https`,
-      `traefik.http.routers.${PMA_TRAEFIK_SERVICE}.tls=true`,
-      `traefik.http.routers.${PMA_TRAEFIK_SERVICE}.tls.certresolver=letsencrypt`,
-      `traefik.http.routers.${PMA_TRAEFIK_SERVICE}.service=${PMA_TRAEFIK_SERVICE}`,
-      `traefik.http.services.${PMA_TRAEFIK_SERVICE}.loadbalancer.server.port=80`
-    );
-    pmaSvc.labels = labels;
-
-    const newYaml = YAML.dump(compose, { indent: 2 });
-    await coolifyFetch(`/services/${serviceUuid}`, {
-      method: "PATCH",
-      body: JSON.stringify({ docker_compose_raw: encodeComposeRaw(newYaml, wasBase64) }),
-    });
-    await redeployService(serviceUuid);
-  }
-
-  await saveHostingStackInfo({ ...resolved, pmaDomain: domain });
-}
-
 export async function removeDomainRouting(stack: HostingStackInfo, domain: string): Promise<void> {
   return withRoutingLock(() => removeDomainRoutingImpl(stack, domain));
 }

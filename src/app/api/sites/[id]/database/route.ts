@@ -5,11 +5,10 @@ import { db } from "@/lib/db";
 import { wpSite } from "@/lib/db/schema";
 import { eq } from "drizzle-orm";
 import { getConfig } from "@/lib/config";
-import { getHostingStackInfo } from "@/lib/shared-hosting";
 import { siteDbName } from "@/lib/ssh";
 import { requireAuth, requirePermission, roleAtLeast, HttpError } from "@/lib/rbac";
 
-/** GET /api/sites/[id]/database — site veritabanı bilgileri + phpMyAdmin erişimi */
+/** GET /api/sites/[id]/database — site veritabanı bilgileri */
 export async function GET(_req: Request, { params }: { params: Promise<{ id: string }> }) {
   let ctx;
   try {
@@ -24,7 +23,7 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
   const [site] = await db.select().from(wpSite).where(eq(wpSite.id, id));
   if (!site) return NextResponse.json({ error: "Site bulunamadı" }, { status: 404 });
 
-  const [cfg, stack] = await Promise.all([getConfig(), getHostingStackInfo()]);
+  const cfg = await getConfig();
 
   return NextResponse.json({
     dbName: site.dbName || siteDbName(site.domain),
@@ -33,6 +32,5 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
     // (viewer) rolüne gösterilmez.
     dbPassword: roleAtLeast(ctx.role, "operator") ? cfg.mysqlPassword || null : null,
     dbHost: "mysql",
-    pmaUrl: stack?.pmaDomain ? `https://${stack.pmaDomain}` : null,
   });
 }

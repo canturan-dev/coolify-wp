@@ -13,7 +13,6 @@ const STATUS_ROWS = [
   { name: "openlitespeed", desc: "web sunucusu" },
   { name: "mysql", desc: "veritabanı" },
   { name: "redis", desc: "önbellek" },
-  { name: "phpmyadmin", desc: "db arayüzü" },
 ];
 
 export default function LoginPage() {

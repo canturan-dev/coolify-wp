@@ -1,8 +1,7 @@
 export const dynamic = "force-dynamic";
 
 import { NextResponse } from "next/server";
-import { getHostingStackInfo, connectHostingStack, setPhpMyAdminDomain } from "@/lib/shared-hosting";
-import { normalizeDomain } from "@/lib/domain";
+import { getHostingStackInfo, connectHostingStack } from "@/lib/shared-hosting";
 import { db } from "@/lib/db";
 import { wpSite } from "@/lib/db/schema";
 import { eq } from "drizzle-orm";
@@ -37,7 +36,6 @@ export async function GET() {
  * POST /api/hosting-stack
  *  - action olmadan: docker-compose.allinone.yml deploy edildikten sonra
  *    o kaynağın Coolify servis UUID'sini panele kaydeder.
- *  - action: "set-pma-domain": phpMyAdmin servisine domain ataması (Traefik label patch)
  */
 export async function POST(req: Request) {
   let ctx;
@@ -59,26 +57,6 @@ export async function POST(req: Request) {
     mysqlUser?: string;
     mysqlPassword?: string;
   };
-
-  if (body.action === "set-pma-domain") {
-    if (!body.domain) return NextResponse.json({ error: "domain gerekli" }, { status: 400 });
-    let pmaDomain: string;
-    try {
-      pmaDomain = normalizeDomain(body.domain);
-    } catch (err) {
-      return NextResponse.json({ error: err instanceof Error ? err.message : "Geçersiz domain" }, { status: 400 });
-    }
-    const stack = await getHostingStackInfo();
-    if (!stack) return NextResponse.json({ error: "Hosting stack henüz bağlanmadı" }, { status: 400 });
-    try {
-      await setPhpMyAdminDomain(stack, pmaDomain);
-      await logActivity({ ctx, action: "settings.hosting-stack.pma-domain", targetType: "system", targetLabel: pmaDomain });
-      return NextResponse.json({ ok: true });
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      return NextResponse.json({ error: msg }, { status: 500 });
-    }
-  }
 
   const { serviceUuid, serverUuid, coolifyServerIp, mysqlRootPassword, mysqlUser, mysqlPassword } = body;
   if (!serviceUuid || !serverUuid || !coolifyServerIp) {

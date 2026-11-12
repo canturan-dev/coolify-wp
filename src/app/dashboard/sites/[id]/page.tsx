@@ -34,7 +34,7 @@ interface Updates { core: { version: string; update_type: string }[]; plugins: {
 interface MaintenanceStatus { maintenanceActive: boolean; searchIndexEnabled: boolean; }
 interface WpUser { ID: string; user_login: string; display_name: string; user_email: string; roles: string; }
 interface CacheStatus { pageCacheActive: boolean; objectCacheActive: boolean; redisConnected: boolean; redisReachable: boolean; redisStatusDetail: string; redisConfigured: boolean; }
-interface DbInfo { dbName: string; dbUser: string | null; dbPassword: string | null; dbHost: string; pmaUrl: string | null; }
+interface DbInfo { dbName: string; dbUser: string | null; dbPassword: string | null; dbHost: string; }
 
 /* ─── Status Badge ──────────────────────────────────────── */
 function PluginBadge({ status }: { status: string }) {
@@ -714,34 +714,6 @@ export default function SiteDetailPage() {
                 </div>
               </div>
 
-              <div className={cardCls}>
-                <div className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                  <div>
-                    <p className="text-sm font-semibold text-white">phpMyAdmin</p>
-                    <p className="text-xs text-zinc-500 mt-0.5">
-                      {dbInfo.pmaUrl
-                        ? "Yukarıdaki kullanıcı ve şifre ile giriş yapıp bu veritabanını yönetebilirsiniz."
-                        : "phpMyAdmin domaini henüz atanmadı — Ayarlar > Paylaşımlı Hosting'den atayın."}
-                    </p>
-                  </div>
-                  {dbInfo.pmaUrl ? (
-                    <Button
-                      size="sm"
-                      onClick={() => window.open(dbInfo.pmaUrl!, "_blank")}
-                      className="h-8 text-xs bg-primary hover:bg-primary/90 text-white shrink-0"
-                      data-testid="open-pma-btn"
-                    >
-                      <ExternalLink className="h-3 w-3 mr-1.5" strokeWidth={1.5} /> phpMyAdmin&apos;i Aç
-                    </Button>
-                  ) : (
-                    <Link href="/dashboard/settings">
-                      <Button variant="outline" size="sm" className={`${btnOutline} shrink-0`} data-testid="pma-settings-link">
-                        Ayarlara Git
-                      </Button>
-                    </Link>
-                  )}
-                </div>
-              </div>
             </>
           )}
         </TabsContent>

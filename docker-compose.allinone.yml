@@ -6,7 +6,6 @@
 #   - db           → Panelin kendi PostgreSQL veritabanı
 #   - mysql        → WordPress siteleri için PAYLAŞIMLI MySQL
 #   - redis        → WordPress object cache için PAYLAŞIMLI Redis
-#   - phpmyadmin   → mysql için web tabanlı yönetim arayüzü
 #   - openlitespeed→ TÜM WordPress sitelerinin çalıştığı tek container
 #
 # KURULUM ADIMLARI:
@@ -14,8 +13,7 @@
 #   2. Coolify "Environment Variables" sekmesinden aşağıdaki değerleri girin
 #      (her biri için bir ${...} placeholder var, hepsini doldurun).
 #   3. Deploy edin.
-#   4. Coolify UI'dan "app" servisine bir domain atayın (örn. panel.alaniniz.com)
-#      ve "phpmyadmin" servisine bir domain atayın (örn. pma.alaniniz.com).
+#   4. Coolify UI'dan "app" servisine bir domain atayın (örn. panel.alaniniz.com).
 #      "openlitespeed" servisine HİÇBİR domain atamayın — WordPress site
 #      domain'leri panel arayüzünden otomatik eklenir.
 #   5. panel.alaniniz.com adresine gidip ilk admin hesabını oluşturun (/setup).
@@ -117,24 +115,6 @@ services:
     # hatasi da sunucunun yanit verdigini gosterir.
     healthcheck:
       test: ["CMD-SHELL", "redis-cli -h 127.0.0.1 ping 2>&1 | grep -qE 'PONG|NOAUTH|LOADING|BUSY'"]
-      interval: 30s
-      timeout: 5s
-      retries: 3
-      start_period: 40s
-    restart: unless-stopped
-
-  phpmyadmin:
-    image: phpmyadmin:latest
-    environment:
-      - PMA_HOST=mysql
-      - PMA_ABSOLUTE_URI=${PMA_URL}
-      - UPLOAD_LIMIT=128M
-    depends_on:
-      - mysql
-    # Canlilik kontrolu: Apache herhangi bir HTTP yaniti veriyorsa saglikli
-    # (-f/-L yok). Statik robots.txt istenir ki PHP oturumu acilmasin.
-    healthcheck:
-      test: ["CMD-SHELL", "curl -s -o /dev/null --noproxy '*' --max-time 4 http://127.0.0.1:80/robots.txt || exit 1"]
       interval: 30s
       timeout: 5s
       retries: 3
